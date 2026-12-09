@@ -471,11 +471,12 @@ def publish_fb(sheets, r2, sid, base, site, fs, daily):
             waiting += 1
             continue
         g, _, c = cat.partition(CAT_SEP)
+        c = '/'.join(x.strip() for x in c.split(CAT_SEP))   # 3단 'bag / 하이퀄 / Hermè' → category '하이퀄/Hermè' (2026-12-09)
         photos = int(float(get(r, '사진수') or 0))
         v = int(float(get(r, '버전') or 0))
         name, price = get(r, '상품명'), to_price(get(r, '가격'))
         desc = get(r, '설명')   # 시트 G열 설명 → 상세화면 (2026-11-24)
-        sig = f'{cat}|{name}|{price}|{v}|{desc}'
+        sig = f'{cat}|{name}|{price}|{v}|{desc}' + ('|3' if c.count('/') else '')   # 3단: 예전 스크립트로 '하이퀄 / Hermè' 저장된 줄도 한 번 다시 보냄 (2026-12-10)
         shown += 1
         if sig == synced:
             continue
