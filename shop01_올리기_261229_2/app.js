@@ -1,0 +1,1351 @@
+// 구매자 페이지
+(function () {
+  const C = window.APP_CONFIG;
+  const api = window.api;
+  const $ = s => document.querySelector(s);
+  const won = n => Number(n || 0).toLocaleString('ko-KR') + '원';
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const phoneDash = p => (p.length === 11 ? `${p.slice(0, 3)}-${p.slice(3, 7)}-${p.slice(7)}` : p);
+  const store = {
+    get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 불가 환경 */ } },
+  };
+
+  const MAX_QTY = 10;  // 새상품 1인 최대 수량
+  let products = [];  // 이 페이지 상품
+  let allProducts = [];  // 12/19 서버가 준 전체 (라이브 옆 공구 탭 판정용)
+  let skew = 0;  // 12/19 서버 시각 - 휴대폰 시각
+  let accepting = true;
+  let showTabs = null;  // 관리자 노출 토글 (값 없으면 전부 노출)
+  let gbGroups = [];  // 12/21 목표 있는 공구 묶음 [{gb_no, target, count, confirmed}]
+  let notice = { text: '', ver: null };  // 주문 안내 (관리자 화면에서 수정)
+  // 12/19 공구1·2·3 = 각각 단독 페이지 (/groupbuy·/groupbuy2·/groupbuy3, 탭 줄 없음). 0 = 라이브 페이지
+  // 예전 주소 ?t=공구·?t=groupbuy·이벤트·얼리버드 = 공구1
+  // 12/28 공구 전용 주소(config GB_HOST): 어떤 주소로 열어도 공구, 첫 화면(/) = 공구1·2·3을 카테고리로 모아 한 페이지 (/groupbuy2·3 = 같은 페이지의 그 카테고리 위치)
+  const GB_SITE = !!C.GB_HOST && location.hostname.split('.').slice(0, -2).some(x => x === C.GB_HOST.split('.')[0] || x.startsWith(C.GB_HOST.split('.')[0] + '-'));
+  const GB_PAGE = (() => {
+    if (C.S01_HOST && location.hostname === C.S01_HOST) return 4;  // 12/29 shop01 주소 = 첫 화면이 shop01
+    const s = location.pathname.replace(/^\/|\/$/g, '') || new URLSearchParams(location.search).get('t') || '';
+    if (s === 'shop01') return 4;  // 12/29 shop01 = 묶음 4 (공구와 같은 구조, 상품·장바구니만 따로)
+    const m = s.match(/^groupbuy([23])?$/);
+    if (m) return Number(m[1] || 1);
+    return ['공구', '이벤트', '얼리버드', 'event', 'earlybird'].includes(s) || GB_SITE ? 1 : 0;
+  })();
+  const S01 = GB_PAGE === 4;
+  const CART_KEY = S01 ? 'cart_s01' : GB_PAGE ? 'cart_gb' : 'cart_v3';  // 12/28 공구1·2·3 장바구니 합침 (라이브와는 따로)
+  if (GB_PAGE && !S01 && !store.get(CART_KEY, null)) store.set(CART_KEY, Object.assign({}, ...[1, 2, 3].map(n => store.get('cart_gb' + n, {}))));  // 예전 공구별 장바구니 이어받기
+  let cart = store.get(CART_KEY, {});   // 목록 상품 {"id" 또는 "id|사이즈|컬러": 수량}
+  let reqs = GB_PAGE ? [] : store.get('reqs', []).filter(r => r.price != null);  // 직접 요청 = 라이브만   // 요청상품 {key, name, price}
+  let promo = [];        // 쇼핑몰 홍보 [{pid, src, id, url, img}]
+  const siteState = {};  // 사이트별 확인 결과: false = 쇼핑몰 OFF, Map = 목록 파일의 상품번호→사진 버전 (확인 전·실패 = 표시)
+  let bizStart = null;  // 오늘 판매일 시작 (실시간 변경분 노출 판정)
+  // found: 기존고객 조회 결과 / needAddr·needCC: 이번 주문에서 입력받을 항목
+  let st = { found: null, needAddr: false, needCC: false };
+  let history = [];
+  const dlg = $('#dlg');
+
+  $('#shopName').textContent = C.SHOP_NAME;
+  document.title = 'Live Order';  // 12/18 페이지명 영문 (탭별 제목은 render에서)
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    (document.querySelector('dialog[open]') || document.body).appendChild(t);  // 열린 창 위에 보이도록
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  // ─── 장바구니 (목록 상품 + 요청상품) ───
+  const soldOut = p => p.stock === 0;
+  const maxQty = p => (p.kind === '샘플' ? 1 : MAX_QTY);
+  const hasSizes = p => Array.isArray(p.sizes) && p.sizes.length > 0;
+  const sizePrice = (p, size) => {
+    const z = hasSizes(p) && p.sizes.find(x => x.size === size);
+    return z && z.price != null ? z.price : p.price;  // 사이즈 가격 비면 기본 가격
+  };
+  const minPrice = p => (hasSizes(p) ? Math.min(...p.sizes.map(z => sizePrice(p, z.size))) : p.price);
+  // 가격 문의: 얼리버드·이벤트·전시 중 가격 0원(미입력) 상품 → 장바구니·주문 대신 카톡 문의
+  const askPrice = p => p.ptype !== '라이브' && !(hasSizes(p) ? Math.max(...p.sizes.map(z => sizePrice(p, z.size))) : p.price);
+  const priceLabel = p => askPrice(p) ? (S01 ? '' : '가격 문의') : won(minPrice(p)) + (hasSizes(p) && p.sizes.some(z => sizePrice(p, z.size) !== minPrice(p)) ? '~' : '');
+  // 12/29 shop01: 상품명 없이 올리면 DB가 '새상품 #번호' 자동 부여(주문 구분용) → 목록·상세에서는 공란
+  const showName = p => (S01 && /^새상품 #\d+$/.test(p.name) ? '' : p.name);
+  const colorsOf = p => (Array.isArray(p.colors) ? p.colors : []);
+  const photosOf = p => [p.image_url, ...(Array.isArray(p.detail_urls) ? p.detail_urls : [])].filter(Boolean);  // 대표 + 세부
+  const thumbOf = p => p.thumb_url || p.image_url;  // 목록·장바구니는 작은 사진
+  // 12/27 컬러 번호: 숫자만 적은 컬러 = "2번", 크게 표시할 때 "2번 컬러" (색 이름이면 그대로)
+  const isNum = c => /^\d+$/.test(c || '');
+  const colorTxt = c => (isNum(c) ? c + '번' : c || '');
+  const colorBig = c => (isNum(c) ? c + '번 컬러' : c || '');
+  const labelsOf = p => (ptypeOf(p) === '공구' && colorsOf(p).length && Array.isArray(p.label_urls) ? p.label_urls : []);  // 라벨 사진(번호 적은 사진)
+  const noCombo = (p, size, color) => !!(size && color && Array.isArray(p.no_combo) && p.no_combo.includes(size + '|' + color));  // 없는 조합
+  const optText = (size, color) => { const o = [size, color].filter(Boolean); return o.length ? ` (${o.join('/')})` : ''; };  // 주문 시트 제품명과 같은 형식
+  const keyOf = (id, size, color) => (size || color ? `${id}|${size || ''}|${color || ''}` : String(id));
+  const parseKey = k => {
+    const a = k.split('|');
+    if (a.length < 3) return { id: Number(a[0]), size: a[1] || '', color: '' };  // 이전 형식 "id|사이즈"
+    return { id: Number(a[0]), size: a.slice(1, -1).join('|'), color: a[a.length - 1] };
+  };
+  const productQty = id => Object.keys(cart).reduce((s, k) => s + (parseKey(k).id === id ? cart[k] : 0), 0);
+  const items = () => [
+    ...Object.keys(cart).map(k => {
+      const { id, size, color } = parseKey(k);
+      const p = products.find(x => x.id === id);
+      if (!p || askPrice(p)) return null;  // 가격 문의 상품은 주문 불가
+      return {
+        key: k, id, size, color, img: thumbOf(p),
+        name: p.name + optText(size, colorTxt(color)),
+        base: p.name, raw: p.name + optText(size, color), labels: labelsOf(p),  // raw = 서버 주문 상품명과 같은 형식 (완료 화면 대조)
+        price: sizePrice(p, size),
+        qty: cart[k],
+        max: maxQty(p) - (productQty(id) - cart[k]),  // 새상품은 사이즈 합계 10개
+      };
+    }).filter(Boolean),
+    ...reqs.map(r => ({ key: r.key, name: r.name, price: r.price, qty: 1, max: 1, req: true })),
+  ];
+  // 12/29 장바구니 체크: 처음에는 전부 체크, 해제한 상품은 주문에서 빠지고 장바구니에 남음
+  const off = new Set();
+  const picked = () => items().filter(p => !off.has(String(p.key)));
+  const sum = list => list.reduce((s, p) => s + p.price * p.qty, 0);
+  const count = list => list.reduce((s, p) => s + p.qty, 0);
+  const saveCart = () => { store.set(CART_KEY, cart); if (!GB_PAGE) store.set('reqs', reqs); };
+  const itemName = p => (p.req ? '<span class="tag">요청</span>' : '') + esc(p.name);
+
+  // ─── 상품 목록 ───
+  async function refresh() {
+    let st;
+    try {
+      st = await api.liveState(S01);
+    } catch (e) {
+      toast('상품을 불러오지 못했습니다');
+      return;
+    }
+    if (S01) store.set('s01_state', { t: Date.now(), show_tabs: st.show_tabs, products: st.products });
+    accepting = st.accepting;
+    showTabs = st.show_tabs || null;
+    gbGroups = Array.isArray(st.gb_groups) ? st.gb_groups : [];
+    bizStart = st.biz_start;
+    if (st.now) skew = new Date(st.now).getTime() - Date.now();  // 12/19 서버 시각 기준 (휴대폰 시계 오차 무시)
+    scheduleDayChange();
+    if (st.hint != null) $('#hintTxt').textContent = st.hint;
+    if (st.closed_text != null) $('#closedTxt').textContent = st.closed_text;
+    if (st.notice_ver !== notice.ver) {
+      notice = { text: st.notice || '', ver: st.notice_ver };
+      renderNotice();
+      $('#fTerms').checked = false;  // 안내가 바뀌면 다시 동의
+      sendReady();
+    }
+    allProducts = st.products;
+    products = allProducts.filter(inPage);
+    promo = Array.isArray(st.promo) ? st.promo : [];
+    checkShop(true);  // 새로 추가된 사이트만 바로 확인
+    prune();
+    render();
+    refreshDetail();
+    // 12/19 공유 링크 (/groupbuy?p=상품번호): 처음 1번만 상세 열기, 없으면 마감 안내
+    const pid = deepPid;
+    deepPid = null;
+    if (pid) {
+      const p = products.find(x => String(x.id) === pid);
+      if (p) openDetail(p); else toast(S01 ? '판매 종료된 상품입니다' : '마감된 공구입니다');
+    }
+  }
+  // 12/29 shop01 재방문: 저장된 목록 먼저 표시 → 최신 정보로 바로 교체 (24시간 지난 목록은 사용 안 함, 주문 때 서버가 다시 확인)
+  function showCached() {
+    const c = store.get('s01_state', null);
+    if (!c || !Array.isArray(c.products) || !c.products.length || Date.now() - c.t > 864e5) return;
+    showTabs = c.show_tabs || null;
+    allProducts = c.products;
+    products = allProducts.filter(inPage);
+    render();
+  }
+  let deepPid = new URLSearchParams(location.search).get('p');
+
+  // 판매 종료·품절·옵션 바뀐 상품은 장바구니에서 제외
+  function prune() {
+    let before = Object.keys(cart).length;
+    const next = {};
+    const used = {};
+    Object.keys(cart).forEach(k => {
+      const { id, size, color } = parseKey(k);
+      const p = products.find(x => x.id === id);
+      if (!p && allProducts.some(x => x.id === id)) { before--; return; }  // 12/19 다른 페이지(라이브·다른 공구) 상품 = 안내 없이 제외
+      if (!p || soldOut(p) || (hasSizes(p) ? !p.sizes.some(z => z.size === size) : size)) return;
+      if (colorsOf(p).length ? !colorsOf(p).includes(color) : color) return;
+      if (noCombo(p, size, color)) return;  // 12/27 없는 조합
+      const q = Math.min(cart[k], maxQty(p) - (used[id] || 0));
+      if (q < 1) return;
+      next[keyOf(id, size, color)] = q;
+      used[id] = (used[id] || 0) + q;
+    });
+    cart = next;
+    if (Object.keys(cart).length < before) toast('품절·판매 종료된 상품이 장바구니에서 빠졌습니다');
+    saveCart();
+  }
+
+  // 실시간: 바뀐 상품 1개만 반영 (전체 다시 받지 않음). 접수 ON/OFF·문구 변경은 전체 새로고침
+  // 노출 규칙 = 서버 product_on: 종료일 있으면 종료일까지 / 없으면 오늘 판매일, 얼리버드 소진 시 숨김, 접수 OFF면 라이브만 제외
+  const visibleNow = r => r && r.active && !r.hidden && bizStart &&
+    (!r.start_at || new Date(r.start_at).getTime() <= nowMs()) &&
+    (r.end_at ? new Date(r.end_at).getTime() > nowMs() : r.ptype === '공구' || new Date(r.shown_at) >= new Date(bizStart)) &&
+    !(r.ptype === '얼리버드' && (r.stock ?? 1) <= 0) && (accepting || ptypeOf(r) !== '라이브');
+  const pick = r => ({
+    id: r.id, name: r.name, price: r.price, image_url: r.image_url, kind: r.kind, stock: r.stock, sizes: r.sizes,
+    colors: r.colors, thumb_url: r.thumb_url, detail_urls: r.detail_urls, shown_at: r.shown_at,
+    ptype: r.ptype, end_at: r.end_at, list_price: r.list_price, start_at: r.start_at, gb_no: r.gb_no,
+    label_urls: r.label_urls, no_combo: r.no_combo, s01_tab: r.s01_tab,
+  });
+  function onLive(pl) {
+    if (!pl || pl.table !== 'products' || !bizStart) return refresh();
+    const row = pl.new && pl.new.id != null ? pl.new : null;
+    const id = row ? row.id : pl.old && pl.old.id;
+    if (id == null) return refresh();
+    const had = allProducts.some(x => x.id === id);
+    if (!had && !visibleNow(row)) return;  // 구매자 화면과 무관한 변경 (지난·숨김 상품)
+    allProducts = allProducts.filter(x => x.id !== id);
+    if (visibleNow(row)) {
+      allProducts.push(pick(row));
+      allProducts.sort((a, b) => new Date(b.shown_at) - new Date(a.shown_at) || b.id - a.id);
+    }
+    products = allProducts.filter(inPage);
+    prune();
+    render();
+    refreshDetail();
+  }
+
+  // 06:00 판매일 바뀌는 시각에 1회 새로고침 (전날 상품 숨김)
+  let dayTimer;
+  function scheduleDayChange() {
+    clearTimeout(dayTimer);
+    if (!bizStart) return;
+    const ms = new Date(bizStart).getTime() + 24 * 60 * 60 * 1000 - Date.now() + 5000;
+    if (ms > 0 && ms < 2 ** 31 - 1) dayTimer = setTimeout(refresh, ms);
+  }
+
+  // 판매 유형 탭: 공구·얼리버드·이벤트 상품 있을 때만 표시. 기본 = 라이브 (접수 OFF면 첫 공구 유형)
+  const TYPES = ['라이브', '공구', '얼리버드', '이벤트'];
+  const ptypeOf = p => p.ptype || '라이브';
+  // ─── 12/19 공구1·2·3 묶음 ───
+  const gbOf = p => Number(p.gb_no) || 1;
+  const gbKey = n => (n === 1 ? '공구' : '공구' + n);  // 노출 스위치 이름 (공구1 = 기존 '공구')
+  const gbPath = n => '/groupbuy' + (n === 1 ? '' : n);
+  const gbShown = n => !showTabs || showTabs[gbKey(n)] !== false;
+  const inPage = p => (GB_PAGE ? ptypeOf(p) === '공구' && (gbOf(p) === 4) === S01 && gbShown(gbOf(p)) : ptypeOf(p) === '라이브');
+  const gbOpen = () => [1, 2, 3].filter(n => gbShown(n) && allProducts.some(p => ptypeOf(p) === '공구' && gbOf(p) === n));  // 상품 있는 공구
+  function gbTarget() {  // 라이브 옆 공구 탭: 관리자 선택 → 없으면 켜진 다른 공구 → 전부 없으면 0(탭 숨김)
+    const main = Number((showTabs || {}).gb_main) || 1;
+    return [main, 1, 2, 3].find(n => gbShown(n) && allProducts.some(p => ptypeOf(p) === '공구' && gbOf(p) === n)) || 0;
+  }
+  // ─── 12/19 공구: 마감 칩·남은 시간·기존가 (서버 시각 기준) ───
+  const nowMs = () => Date.now() + skew;
+  const kstDayNo = ms => Math.floor((ms + 9 * 36e5) / 864e5);
+  const kd = ms => new Date(ms + 9 * 36e5);
+  const WK = '일월화수목금토';
+  const md2 = ms => { const d = kd(ms); return `${d.getUTCMonth() + 1}.${String(d.getUTCDate()).padStart(2, '0')}`; };
+  const mdw = ms => `${md2(ms)}(${WK[kd(ms).getUTCDay()]})`;
+  function gbChip(p) {  // 종료일 없음 = 표시 없음 / 마지막 날 = 강조 + 움직이는 시계
+    if (!p.end_at) return null;
+    const end = new Date(p.end_at).getTime();
+    const n = kstDayNo(end) - kstDayNo(nowMs());
+    if (n <= 0) return { cls: 'today', txt: '오늘 마감', go: 1 };
+    if (n <= 3) return { cls: 'near', txt: 'D-' + n };
+    return { cls: 'far', txt: '~' + md2(end) };
+  }
+  const chipHtml = c => (c ? `<span class="gdl ${c.cls}"><i class="ck${c.go ? ' go' : ''}"></i>${c.txt}</span>` : '');
+  function gbLeftTxt(p) {
+    if (!p.end_at) return '';
+    const ms = new Date(p.end_at).getTime() - nowMs();
+    if (ms <= 0) return '마감';
+    const n = kstDayNo(new Date(p.end_at).getTime()) - kstDayNo(nowMs());
+    if (n > 0) return n + '일 남음';
+    const m = Math.floor(ms / 6e4);
+    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} 남음`;
+  }
+  // 시즌 이미지: web/img/ 파일만 덮어쓰기 후 배포로 교체. 파일 없으면 글자(SHOP)·뱃지 숨김
+  const HEAD_IMG = { 얼리버드: 'img/h-early.webp', 이벤트: 'img/h-event.webp' };  // 라이브·공구 = 글자
+  // 12/05 좌상단 배지 1개(아이콘+문구): 카드 사진 왼쪽 위 + 상세 대표 사진 아래. 라이브는 없음
+  const TAG = { 얼리버드: ['eb', '얼리버드 특가(24H)', '24H'], 공구: ['gg', '공동구매', '공구'], 이벤트: ['ev', '이벤트 특가', '특가'] };  // [아이콘, 상세 문구, 카드 문구]
+  const tagOf = (p, full) => { const t = TAG[ptypeOf(p)]; return t ? `<span class="tg"><i class="bi ${t[0]}"></i><span class="t1 ${t[0]}">${full ? t[1] : t[2]}</span></span>` : ''; };
+  const SOLD = GB_PAGE ? '<span class="soldout">품절</span>' : '<span class="soldout"><img src="img/sold.webp" alt="품절"></span>';
+  if (!GB_PAGE) Object.values(HEAD_IMG).forEach(s => { new Image().src = s; });  // 탭 전환 깜빡임 방지
+  function setHead(t) {
+    const h = $('#shopName');
+    if (h.dataset.t === t) return;
+    h.dataset.t = t;
+    if (!HEAD_IMG[t]) { h.textContent = S01 ? 'shop01' : t === '공구' ? '공구' : C.SHOP_NAME; return; }
+    h.innerHTML = `<img class="hd-img" src="${HEAD_IMG[t]}" alt="SHOP" onerror="this.parentNode.textContent='SHOP'">`;
+  }
+  // 12/18 영문 주소: /live·/groupbuy·/event (예전 ?t=공구, ?t=groupbuy도 동작). 탭 누르면 주소·페이지명도 바뀜
+  const SLUG = { 라이브: 'live', 공구: 'groupbuy', 얼리버드: 'earlybird', 이벤트: 'event' };
+  const TITLE = { 라이브: 'Live Order', 공구: 'Group Buy', 얼리버드: 'Early Bird', 이벤트: 'Event' };
+  const bySlug = s => TYPES.find(t => t === s || SLUG[t] === s) || null;
+  if (GB_PAGE) {
+    document.body.classList.add('lp');
+    document.body.classList.toggle('s01', S01);
+    $('#orderBtn').textContent = '담은 상품 주문';
+    // 12/29 목록 버튼 = 큰 화살표, 담기 = 작은 장바구니 아이콘
+    $('#detail .dt-top [data-close]').innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>목록';
+    $('#dtAdd').innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2.2l2.3 11h10.2l2-7.5H6.2"/><circle cx="9" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/></svg><small>담기</small>';
+  }
+  if (S01) {
+    document.querySelectorAll('a[href="/order"]').forEach(a => { a.href = '/order?s=shop01'; });  // 주문조회 뒤로가기 = shop01
+    $('#reviewGb').textContent = '배송: 입금일로부터 3~4주 소요';
+  }  // 12/28 럭키픽 화면 디자인(style.css body.lp)
+  const ptab = GB_PAGE ? '공구' : '라이브';  // 12/19 페이지 = 탭 1개 고정 (얼리버드·이벤트 탭 숨김, 코드 유지)
+  if (GB_PAGE && /[?&]t=/.test(location.search)) window.history.replaceState(null, '', gbPath(GB_PAGE) + location.search.replace(/([?&])t=[^&]*&?/, '$1').replace(/[?&]$/, ''));
+  // 라이브 페이지 [공구] 탭 = 다른 페이지로 이동 (관리자가 고른 공구, 꺼짐·상품 없음이면 켜진 다른 공구)
+  $('#ptabs').addEventListener('click', e => {
+    const b = e.target.closest('[data-gb]');
+    if (b) location.href = gbPath(Number(b.dataset.gb));
+  });
+
+  // 12/28 헤더 아이콘(고양이·가랜드·풍선): 접속할 때마다 무작위, 같은 그림은 연속 X, 화면 폭에 맞춰 개수 자동
+  // 첫 접속 때만 움직임(아이콘마다 속도 다름) → 정지. 스크롤 중에는 잠시 멈춤
+  const HD_PLAY = 7;  // 움직이는 시간(초)
+  const HD_KIND = [['cat', 1.7], ['flag', 1.5], ['heart', 2.4]];  // [badges/hd-○○.webp, 기본 1회 시간(초)]
+  const HD_W = 36, HD_GAP = 6;
+  let hdDone = false, hdFit = null;
+  function hdIntro() {
+    if (!GB_PAGE || hdDone) return;
+    hdDone = true;
+    const box = $('#hdIcons'), order = [];
+    box.hidden = false;
+    const add = move => {
+      const i = order.length, seen = order.slice(0, i);
+      const can = HD_KIND.map((_, k) => k).filter(k => k !== order[i - 1] && (i > 2 || !seen.includes(k)));  // 처음 3개 = 3종류 모두
+      order.push(can[Math.floor(Math.random() * can.length)]);
+      const [name, base] = HD_KIND[order[i]];
+      const el = document.createElement('i');
+      el.className = 'hd-' + name;
+      if (move) {
+        const sec = base * (0.6 + Math.random() * 1.2);  // 속도: 기본의 0.6~1.8배 시간
+        el.style.animation = `hdplay ${sec.toFixed(2)}s steps(30) ${(-Math.random() * sec).toFixed(2)}s ${Math.max(2, Math.round(HD_PLAY / sec) + 1)}`;
+      }
+      box.appendChild(el);
+    };
+    const fit = move => {
+      const n = Math.max(0, Math.floor((box.clientWidth + HD_GAP) / (HD_W + HD_GAP)));
+      while (order.length > n) { order.pop(); box.lastChild.remove(); }
+      while (order.length < n) add(move);
+    };
+    fit(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+    hdFit = () => fit(false);  // 주문조회 글자가 새로 보이면 개수 다시 맞춤
+    addEventListener('resize', hdFit);
+    let t;
+    addEventListener('scroll', () => {
+      box.classList.add('pause');
+      clearTimeout(t);
+      t = setTimeout(() => box.classList.remove('pause'), 250);
+    }, { passive: true });
+  }
+  // ─── 12/21 공구 목표 개수: 예약접수 → 도달 시 확정 → 입금 (목표 없는 공구 = 기존 방식) ───
+  // 12/28 한 페이지에 모음: 담긴 상품이 속한 공구 중 목표 있는 것 (미확정 먼저). ids = 상품 번호 목록
+  const gbGroup = ids => {
+    if (!GB_PAGE) return null;
+    const nos = new Set(allProducts.filter(p => ids.includes(p.id)).map(gbOf));
+    const list = gbGroups.filter(g => g.target > 0 && nos.has(Number(g.gb_no)));
+    return list.find(g => !g.confirmed) || list[0] || null;
+  };
+  const gbReserve = () => { const g = gbGroup(picked().map(p => p.id)); return !!g && !g.confirmed; };  // 지금 주문하면 예약접수
+  function renderGbBar(hasItems) {
+    const g = gbOpen().length === 1 ? gbGroup(products.map(p => p.id)) : null;  // 공구가 여러 개면 막대 숨김
+    $('#gbBar').hidden = !g || !hasItems;
+    if (!g || !hasItems) return;
+    const t = g.target, c = Math.min(g.count, t);
+    const pct = g.confirmed ? 100 : Math.round(c / t * 100);
+    $('#gbBarTxt').innerHTML = g.confirmed ? '<b>공구 확정 ✓</b> · 마감까지 주문 가능'
+      : pct < 30 ? `모집 중 · <b>${t}개</b> 모이면 공구 확정`  // 30% 미만 = 숫자 숨김
+      : `<b>${c}/${t}개</b> · ${t - c}개 더 주문되면 확정`;
+    $('#gbBarFill').style.width = pct + '%';
+    $('#gbBar').classList.toggle('done', !!g.confirmed);
+  }
+  const dueTxt = () => { const d = kd(nowMs() + 864e5); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WK[d.getUTCDay()]}) 23:59`; };  // 다음날 23:59
+  function render() {
+    const gbT = GB_PAGE ? 0 : gbTarget();
+    $('#ptabs').hidden = !gbT;
+    $('#ptabs').innerHTML = gbT ? `<button type="button" data-ptab="라이브" class="on">라이브</button><button type="button" data-ptab="공구" data-gb="${gbT}">공구</button>` : '';
+    document.title = S01 ? 'shop01' : GB_PAGE ? C.GB_NAME || TITLE.공구 : TITLE[ptab] || 'Live Order';
+    const onLiveTab = ptab === '라이브';
+    setHead(ptab);
+    const shown = products;  // 이 페이지 상품만 (inPage)
+    $('#empty').textContent = S01 ? '등록된 상품이 없습니다.' : GB_PAGE ? '진행 중인 공구가 없습니다.' : '현재 판매 중인 상품이 없습니다.';
+    $('#closed').hidden = accepting || !onLiveTab;
+    $('#hint').hidden = !accepting || !onLiveTab;
+    // 헤더 오른쪽: 공구 = 주문조회, 그 외 = live 배지(접수 중)
+    const gbTab = ptab === '공구';
+    $('#liveImg').hidden = gbTab || !accepting;
+    if (!$('#liveImg').hidden && !$('#liveImg').src) $('#liveImg').src = $('#liveImg').dataset.src;
+    $('#reqOpen').hidden = !onLiveTab;  // 12/19 직접 요청하기 = 라이브 탭만
+    renderGbBar(shown.length > 0);
+    // 12/29 주문조회: 목록 맨 아래 작은 글자, 주문한 적 있는 휴대폰만 오른쪽 위에도 표시
+    $('#trackLink').hidden = !GB_PAGE || !store.get('track', null);
+    if (hdFit) hdFit();
+    $('#lpFoot').hidden = !GB_PAGE;
+    $('#sortBar').hidden = !S01 || shown.length < 2;
+    if (GB_PAGE) { renderGbCards(shown); hdAfterPhotos(); } else $('#products').innerHTML = shown.map(p => {
+      const on = productQty(p.id) > 0;
+      const out = soldOut(p);
+      return `<article class="card${out ? ' out' : ''}">
+        <button class="media" type="button" data-detail="${p.id}" aria-label="${esc(p.name)} 상세 보기">
+          ${thumbOf(p) ? `<img src="${esc(thumbOf(p))}" alt="${esc(p.name)}" loading="lazy">` : `<span class="noimg">${esc(p.name)}</span>`}
+          ${out ? SOLD : tagOf(p)}
+          ${on && !out ? '<span class="incart">담김</span>' : ''}
+        </button>
+        <div class="body"><div class="price">${priceLabel(p)}</div>${ptypeOf(p) === '공구' && p.stock != null && p.stock > 0 && p.stock <= 5 ? `<div class="gleft">남은 수량 ${p.stock}개</div>` : ''}${!out && ptypeOf(p) === '공구' && (gbChip(p) || {}).go ? '<span class="gtoday">오늘 마감</span>' : ''}</div>
+      </article>`;
+    }).join('');
+    $('#empty').hidden = (!accepting && onLiveTab) || shown.length > 0;
+    const list = items();
+    $('#cartBar').hidden = list.length === 0;
+    renderPromo(list.length === 0);
+    renderDue();
+    $('#cartCount').textContent = count(list);
+    $('#cartTotal').textContent = won(sum(list));
+    if (dlg.open && !$('#s-cart').hidden) renderCart();
+  }
+
+
+  // ─── 12/28 공구 카드: 사진·상품명(왼쪽)·가격(오른쪽)만. 누르면 상세에서 옵션 선택·주문 ───
+  // ─── 12/28 카테고리: 관리자가 공구1·2·3에 적은 이름(show_tabs.gb_names). 이름 없는 공구 = 제목 없이 맨 앞, 같은 이름 = 합침 ───
+  // 표시 순서: 관리자 ▲▼ (show_tabs.gb_order, 없으면 1·2·3)
+  const gbOrder = () => { const o = (showTabs || {}).gb_order; return [...new Set([...(Array.isArray(o) ? o.map(Number) : []), 1, 2, 3])].filter(n => n >= 1 && n <= 3); };
+  // 12/29 shop01 정렬: 최신순(기본)·최저가순·최고가순. 가격 없는 상품은 뒤, 품절은 맨 뒤
+  let sortBy = 'new';
+  const sortCmp = (a, b) => {
+    if (!S01 || sortBy === 'new') return 0;  // 서버 순서 = 최신순
+    return askPrice(a) - askPrice(b) || (sortBy === 'low' ? minPrice(a) - minPrice(b) : minPrice(b) - minPrice(a));
+  };
+  $('#sortBar').addEventListener('click', e => {
+    const b = e.target.closest('[data-sort]');
+    if (!b) return;
+    sortBy = b.dataset.sort;
+    [...$('#sortBar').children].forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+    render();
+  });
+  // 12/29 사진 로딩: 처음 받는 사진만 연회색 칸 → 부드럽게 표시
+  const seenImg = new Set();
+  function fadeImgs(box) {
+    box.querySelectorAll('img').forEach(im => {
+      if (im.complete && im.naturalWidth) seenImg.add(im.src);
+      if (seenImg.has(im.src)) return;
+      im.classList.add('ld');
+      const done = () => { seenImg.add(im.src); im.classList.remove('ld'); };
+      im.addEventListener('load', done, { once: true });
+      im.addEventListener('error', done, { once: true });
+    });
+  }
+  // 헤더 그림은 첫 화면 상품 사진 다음에 받음 (최대 2.5초 대기)
+  let hdWait = false;
+  function hdAfterPhotos() {
+    if (hdWait) return;
+    hdWait = true;
+    const ims = [...document.querySelectorAll('#products img')].slice(0, 4).filter(im => !im.complete);
+    Promise.race([
+      Promise.all(ims.map(im => new Promise(r => { im.addEventListener('load', r); im.addEventListener('error', r); }))),
+      new Promise(r => setTimeout(r, 2500)),
+    ]).then(hdIntro);
+  }
+  // ─── 12/29 공구 마감 안내 (럭키픽만): 상세 = D-2부터, 목록 = 마감 당일만. 서버 시각·실제 종료일 기준 ───
+  function dueOf(p) {
+    if (!GB_PAGE || S01 || !p.end_at || soldOut(p)) return null;
+    const end = new Date(p.end_at).getTime(), left = end - nowMs();
+    if (left <= 0) return null;
+    const n = kstDayNo(end - 1) - kstDayNo(nowMs());  // 0시 정각 마감 = 전날 자정
+    const d = kd(end - 1), hm = kd(end).toISOString().slice(11, 16);
+    if (n > 2) return null;
+    if (n > 0) return { today: false, end, txt: `공구 마감 D-${n}일 · ${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WK[d.getUTCDay()]})까지` };
+    const m = Math.max(1, Math.floor(left / 6e4)), h = Math.floor(m / 60);
+    return { today: true, end, when: `오늘 ${hm === '23:59' || hm === '00:00' ? '자정' : hm} 마감`, left: (h ? h + '시간 ' : '') + (m % 60 ? m % 60 + '분 ' : '') + '남음' };
+  }
+  function renderDue() {
+    const list = products.map(p => ({ p, d: dueOf(p) })).filter(x => x.d && x.d.today).sort((a, b) => a.d.end - b.d.end);
+    const bar = $('#dueBar'), x = list[0];
+    bar.hidden = !x;
+    if (!x) return;
+    const name = String(((showTabs || {}).gb_names || {})[gbOf(x.p)] || '').trim();
+    bar.dataset.id = x.p.id;
+    bar.textContent = `${name ? name + ' ' : ''}공구 ${x.d.when} · ${x.d.left} ›`;
+  }
+  $('#dueBar').onclick = () => {  // 그 공구 위치로 이동
+    const card = document.querySelector(`#products [data-id="${$('#dueBar').dataset.id}"]`);
+    if (!card) return;
+    let h = card;
+    while (h && !h.classList.contains('gcat')) h = h.previousElementSibling;
+    scrollTo({ top: (h || card).getBoundingClientRect().top + scrollY - catTop() - 12, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  // 12/29 shop01 탭: 관리자가 만든 탭(show_tabs.s01_tabs = [{id, name}]) + 맨 앞 [전체]. 누르면 그 탭 상품만, 상품 없는 탭은 숨김
+  let s01Tab = 0;
+  const s01Tabs = () => { const t = (showTabs || {}).s01_tabs; return (Array.isArray(t) ? t : []).filter(t => products.some(p => p.s01_tab === t.id)); };
+  function gbCats(shown) {
+    if (S01) {
+      if (!s01Tabs().some(t => t.id === s01Tab)) s01Tab = 0;
+      const list = shown.filter(p => !s01Tab || p.s01_tab === s01Tab);
+      return list.length ? [{ name: '', list: list.sort((a, b) => soldOut(a) - soldOut(b) || sortCmp(a, b)) }] : [];
+    }
+    const names = (showTabs || {}).gb_names || {};
+    const map = new Map([['', []]]);
+    gbOrder().forEach(n => {
+      const list = shown.filter(p => gbOf(p) === n);
+      if (!list.length) return;
+      const name = String(names[n] || '').trim();
+      if (!map.has(name)) map.set(name, []);
+      map.get(name).push(...list);
+    });
+    return [...map].map(([name, list]) => ({ name, list: list.sort((a, b) => soldOut(a) - soldOut(b) || sortCmp(a, b)) })).filter(c => c.list.length);  // 품절 = 카테고리 안 맨 뒤
+  }
+  const catBar = $('#gbCats');
+  const catTop = () => $('.top').offsetHeight + catBar.offsetHeight;
+  let catHold = 0;   // 카테고리를 누른 뒤 이동하는 동안은 선택 표시 고정
+  let catJump = GB_PAGE > 1;  // /groupbuy2·3 링크 = 처음 1번 그 카테고리로 이동
+  function catOn(i) {
+    catBar.querySelectorAll('button').forEach((b, n) => {
+      const on = n === i;
+      if (on && !b.classList.contains('on')) catBar.scrollTo({ left: b.offsetLeft - 40 });
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    });
+  }
+  function catSpy() {
+    if (S01 || catBar.hidden || Date.now() < catHold) return;
+    const hs = [...document.querySelectorAll('.gcat')];
+    const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2 && scrollY > 0;
+    let i = 0;
+    hs.forEach((h, n) => { if (end || h.getBoundingClientRect().top <= catTop() + 24) i = n; });
+    catOn(i);
+  }
+  function catGo(i, smooth) {
+    const h = document.querySelectorAll('.gcat')[i];
+    if (!h) return;
+    catHold = Date.now() + (smooth ? 900 : 200);
+    catOn(i);
+    scrollTo({ top: h.getBoundingClientRect().top + scrollY - catTop() - 12, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+  }
+  catBar.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b && S01) { s01Tab = Number(b.dataset.tab); render(); scrollTo({ top: 0 }); return; }
+    if (b) catGo([...catBar.children].indexOf(b), true);
+  });
+  if (GB_PAGE) {
+    addEventListener('scroll', catSpy, { passive: true });
+    // 맨 위로 버튼: 메인 = 화면 1개 이상, 상세 = 사진 영역 1개 이상 내려가면 표시
+    const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+    const sc = $('#dtScroll');
+    addEventListener('scroll', () => $('#toTop').classList.toggle('on', scrollY > innerHeight), { passive: true });
+    sc.addEventListener('scroll', () => $('#dtTop').classList.toggle('on', sc.scrollTop > sc.clientHeight), { passive: true });
+    $('#toTop').onclick = () => scrollTo({ top: 0, behavior: smooth() });
+    $('#dtTop').onclick = () => sc.scrollTo({ top: 0, behavior: smooth() });
+  }
+  function renderGbCards(shown) {
+    const cats = gbCats(shown);
+    const named = cats.filter(c => c.name);
+    const title = cats.length > 1;  // 1개뿐이면 카테고리 줄·제목 숨김
+    shown = cats.flatMap(c => c.list);
+    const first = new Map(title ? named.map(c => [c.list[0].id, c.name]) : []);  // 제목을 붙일 첫 상품
+    catBar.hidden = named.length < 2;
+    const key = named.map(c => c.name).join('|');
+    if (catBar.dataset.key !== key) {
+      catBar.dataset.key = key;
+      catBar.innerHTML = named.map(c => `<button type="button">${esc(c.name)}</button>`).join('');
+    }
+    if (S01) {
+      const tabs = s01Tabs(), k = JSON.stringify(tabs);
+      catBar.hidden = !tabs.length;
+      if (catBar.dataset.key !== k) {
+        catBar.dataset.key = k;
+        catBar.innerHTML = [{ id: 0, name: '전체' }, ...tabs].map(t => `<button type="button" data-tab="${t.id}">${esc(t.name)}</button>`).join('');
+      }
+      catOn([...catBar.children].findIndex(b => Number(b.dataset.tab) === s01Tab));
+    }
+    $('.top').classList.toggle('catted', !catBar.hidden);
+    catBar.style.top = $('.top').offsetHeight + 'px';
+    const box = $('#products');
+    box.classList.add('gbl');
+    box.classList.toggle('one', shown.length <= 2);  // 휴대폰에서 1~2개 = 1줄 1개 크게
+    box.innerHTML = shown.map((p, i) => {
+      const out = soldOut(p), src = shown.length <= 2 ? p.image_url || thumbOf(p) : thumbOf(p);  // 1줄 1개 = 큰 사진
+      return `${first.has(p.id) ? `<h2 class="gcat">${esc(first.get(p.id))}</h2>` : ''}<article class="card${out ? ' out' : ''}" data-id="${p.id}">
+        <button class="media" type="button" data-detail="${p.id}" aria-label="${esc(p.name)} 상세 보기">
+          ${src ? `<img src="${esc(src)}" alt="${esc(p.name)}"${i > 1 ? ' loading="lazy"' : ''}>` : `<span class="noimg">${esc(p.name)}</span>`}
+          ${out ? SOLD : ''}
+        </button>
+        <div class="gbody" data-detail="${p.id}"><h2>${esc(showName(p))}</h2><div class="price">${priceLabel(p)}</div></div>
+      </article>`;
+    }).join('');
+    fadeImgs(box);
+    if (catJump && !deepPid) {
+      catJump = false;
+      const i = named.findIndex(c => c.list.some(p => gbOf(p) === GB_PAGE));
+      if (!catBar.hidden && i > 0) return catGo(i, false);
+    }
+    catSpy();
+  }
+  // 바로 주문: 담고 주문서 열기. 이미 담긴 옵션은 수량 그대로
+  function orderNow(p, size, color) {
+    const k = keyOf(p.id, size, color);
+    off.delete(k);
+    if (!cart[k]) {
+      if (productQty(p.id) >= maxQty(p)) return toast(qtyFullMsg(p));
+      cart[k] = 1;
+      saveCart();
+      render();
+    }
+    if (detail.open) detail.close();
+    openOrder();
+  }
+
+  // ─── 쇼핑몰 홍보: 타이틀 사진만. 누르면 쇼핑몰 상품 새 창 ───
+  // 하단 막대: 3.5장 보임, 4장 이상이면 3초마다 1장씩 이동(끝 → 1번 무한 반복), 손가락 닿으면 멈춤
+  const badImg = new Set();  // 사진이 지워진 상품은 숨김
+  // 그 사이트 쇼핑몰 OFF·목록에서 삭제된 상품은 숨김, 대표 사진 교체(버전)는 새 사진으로
+  function promoView(x) {
+    if (!x || !x.img || !x.url || badImg.has(x.pid)) return null;
+    const s = siteState[api.promoSrc(x)];
+    if (s === false) return null;
+    if (s instanceof Map) {
+      const id = String(api.promoId(x));
+      if (!s.has(id)) return null;
+      if (s.get(id)) return { ...x, img: x.img.split('?')[0] + '?v=' + s.get(id) };
+    }
+    return x;
+  }
+  // 순서: 구매자가 페이지에 들어올 때마다 무작위 (머무는 동안은 고정, 새로 추가된 상품도 무작위 자리)
+  const promoRank = new Map();
+  const rankOf = pid => { if (!promoRank.has(pid)) promoRank.set(pid, Math.random()); return promoRank.get(pid); };
+  const promoList = () => promo.map(promoView).filter(Boolean).sort((a, b) => rankOf(a.pid) - rankOf(b.pid));
+  const promoCard = (x, cls) => `<a class="${cls}" href="${esc(x.url)}" target="_blank" rel="noopener" data-pid="${esc(x.pid)}"><img src="${esc(x.img)}" alt="쇼핑몰 신상품" loading="lazy" data-pid="${esc(x.pid)}"></a>`;
+  let promoKey = '';
+  // 하단 막대: 손가락 좌우 스크롤(카드 단위로 멈춤) + ‹ › 버튼 + 3초 자동 이동(끝 → 처음으로 되감기)
+  // 손가락·마우스가 닿아 있으면 멈춤, 뗀 뒤 5초 후 다시 이동
+  const vp = $('#pbVp');
+  let pbTimer = null;
+  let pbTouch = false;
+  let pbHoldUntil = 0;
+  const pbHold = () => { pbHoldUntil = Date.now() + 5000; };
+  const pbStepW = () => { const c = $('#promoTrack').firstElementChild; return c ? c.getBoundingClientRect().width + 8 : 0; };
+  const pbAtEnd = () => vp.scrollLeft + vp.clientWidth >= vp.scrollWidth - 4;
+  function pbGo(dir) {
+    const w = pbStepW();
+    if (!w) return;
+    if (dir > 0 && pbAtEnd()) vp.scrollTo({ left: 0, behavior: 'smooth' });
+    else if (dir < 0 && vp.scrollLeft <= 4) vp.scrollTo({ left: vp.scrollWidth, behavior: 'smooth' });
+    else vp.scrollBy({ left: dir * w, behavior: 'smooth' });
+  }
+  function renderPromo(cartEmpty) {
+    const list = promoList();
+    const bar = $('#promoBar');
+    const liveTab = ptab === '라이브';  // 12/19 쇼핑몰 신상품 = 라이브 탭만 (하단 막대·완료 화면)
+    const show = cartEmpty && liveTab && list.length > 0;
+    bar.hidden = !show;
+    document.body.classList.toggle('has-promo', show);
+    // 주문 완료 카드: 앞 2장
+    $('#promoDoneG').innerHTML = list.slice(0, 2).map(x => promoCard(x, 'pd-i')).join('');
+    $('#promoDone').hidden = !liveTab || list.length === 0;
+    const key = list.map(x => x.pid + x.img).join('|');
+    if (key === promoKey) return;  // 같은 목록이면 위치·움직임 유지
+    promoKey = key;
+    $('#promoTrack').innerHTML = list.map(x => promoCard(x, 'pb-i')).join('');
+    vp.scrollLeft = 0;
+    const many = list.length >= 5;  // 4.5장 보이므로 5장부터 넘길 거리가 생김
+    $('#pbNav').hidden = !many;
+    clearInterval(pbTimer);
+    if (many) pbTimer = setInterval(() => {
+      if (!pbTouch && Date.now() > pbHoldUntil && !bar.hidden && document.visibilityState === 'visible') pbGo(1);
+    }, 3000);
+  }
+  $('#pbPrev').onclick = () => { pbHold(); pbGo(-1); };
+  $('#pbNext').onclick = () => { pbHold(); pbGo(1); };
+  vp.addEventListener('touchstart', () => { pbTouch = true; }, { passive: true });
+  vp.addEventListener('touchend', () => { pbTouch = false; pbHold(); });
+  vp.addEventListener('touchcancel', () => { pbTouch = false; pbHold(); });
+  vp.addEventListener('mouseenter', () => { pbTouch = true; });
+  vp.addEventListener('mouseleave', () => { pbTouch = false; pbHold(); });
+  vp.addEventListener('wheel', pbHold, { passive: true });
+  // 클릭 수 기록 (이동은 링크가 새 창으로 처리)
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[data-pid]');
+    if (a) api.promoClick(a.dataset.pid);
+  });
+  // 사진이 지워졌으면 그 상품만 숨김
+  document.addEventListener('error', e => {
+    const im = e.target;
+    if (im.tagName !== 'IMG' || !im.dataset.pid || badImg.has(im.dataset.pid)) return;
+    badImg.add(im.dataset.pid);
+    renderPromo(items().length === 0);
+  }, true);
+  // 사이트별 확인 (1분 간격, 읽기 실패 = 표시). onlyNew = 아직 확인 안 한 사이트만
+  let shopChecked = 0;
+  async function checkShop(onlyNew) {
+    if (!onlyNew) {
+      if (Date.now() - shopChecked < 60000) return;
+      shopChecked = Date.now();
+    }
+    const srcs = [...new Set(promo.map(x => api.promoSrc(x)))].filter(s => !onlyNew || !(s in siteState));
+    if (!srcs.length) return;
+    await Promise.all(srcs.map(async s => {
+      try { siteState[s] = await api.siteCheck(s); } catch (e) { /* 확인 실패는 무시 */ }
+    }));
+    renderPromo(items().length === 0);  // 목록이 그대로면 움직임 유지
+  }
+
+  $('#products').addEventListener('click', e => {
+    const b = e.target.closest('[data-detail]');
+    if (!b) return;
+    const p = products.find(x => x.id === Number(b.dataset.detail));
+    if (p) openDetail(p);
+  });
+
+  // ─── 상품 상세: 사진 + 사이즈·컬러 택1 (옵션 있으면 필수) ───
+  const detail = $('#detail');
+  let dt = null;  // 보고 있는 상품
+  let dtSize = '';
+  let dtColor = '';
+  function openDetail(p) {
+    dt = p;
+    dtSize = '';  // 옵션은 항상 구매자가 직접 선택
+    dtColor = '';
+    s01One();
+    // 대표 사진 아래 세부 사진 세로로 (상세를 열 때만 불러옴)
+    const ph = photosOf(p);
+    $('#dtMedia').innerHTML = (ph.length ? `<img src="${esc(ph[0])}" alt="${esc(p.name)}">` : `<div class="noimg">${esc(p.name)}</div>`) +
+      SOLD.replace('<span', '<span id="dtSold" hidden') + (tagOf(p) ? `<div class="t1row">${tagOf(p, 1)}</div>` : '');
+    const gb = ptypeOf(p) === '공구';
+    detail.classList.toggle('gb', gb);  // 12/19 공구: 위 = 사진 넘기기, 아래 = 정보 박스 → 옵션 → 세부 사진 세로 나열
+    if (gb && ph.length > 1) {
+      $('#dtMedia').innerHTML = `<div class="gwrap"><div class="gslide">${ph.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)} ${i + 1}"${i ? ' loading="lazy"' : ''}>`).join('')}</div>`
+        + `<span class="gdots" id="gCnt" aria-hidden="true">${ph.map((u, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</span></div>` + ZBTN + SOLD.replace('<span', '<span id="dtSold" hidden') + `<div class="t1row">${tagOf(p, 1)}</div>`;
+      const sl = $('#dtMedia .gslide');
+      sl.addEventListener('scroll', () => { const n = Math.round(sl.scrollLeft / sl.clientWidth); [...$('#gCnt').children].forEach((d, i) => d.classList.toggle('on', i === n)); }, { passive: true });
+    }
+    if (gb && ph.length === 1) $('#dtMedia').insertAdjacentHTML('beforeend', ZBTN);
+    const det = ph.slice(1);
+    const GB_MAX = 20;
+    const imgs = list => list.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)} 세부 ${i + 1}" loading="lazy">`).join('');
+    $('#dtDetails').innerHTML = (gb ? '<h3 class="gdh">상세 사진</h3>' : '') + imgs(gb ? det.slice(0, GB_MAX) : det)
+      + (gb && det.length > GB_MAX ? `<button type="button" class="btn gmore" id="gMore">사진 더 보기 (${det.length - GB_MAX}장)</button>` : '');
+    if (gb && det.length > GB_MAX) $('#gMore').onclick = e => { e.currentTarget.outerHTML = imgs(det.slice(GB_MAX)); };
+    $('#dtDetails').hidden = ph.length < 2;
+    if (GB_PAGE) { fadeImgs($('#dtMedia')); fadeImgs($('#dtDetails')); }
+    $('#dtName').textContent = p.name;
+    ['#dtSizeSec', '#dtColorSec'].forEach(s => $(s).classList.remove('need'));
+    renderDetail();
+    window.history.pushState({ detail: true }, '');  // 휴대폰 뒤로가기 = 목록으로 (`history` 변수는 주문 단계용)
+    detail.showModal();
+    $('#dtScroll').scrollTop = 0;
+  }
+  // 12/19 확대 보기 (공구만): 오른쪽 위 돋보기 버튼 눌렀을 때만. 두 손가락 확대·두 번 탭 확대·드래그 이동 (shop.html과 같은 방식)
+  const ZBTN = '<button type="button" class="zbtn" id="zBtn" aria-label="사진 확대"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/></svg></button>';
+  const Z = { s: 1, fit: 0, d0: 0, s0: 1, tap: 0 };
+  const zv = $('#zv'), zi = $('#zi');
+  function zSet(s, cx, cy) {
+    s = Math.max(1, Math.min(5, s));
+    const fx = (zv.scrollLeft + cx - zi.offsetLeft) / zi.offsetWidth;
+    const fy = (zv.scrollTop + cy - zi.offsetTop) / zi.offsetHeight;
+    Z.s = s;
+    zi.style.width = Z.fit * s + 'px';
+    zv.scrollLeft = fx * zi.offsetWidth + zi.offsetLeft - cx;
+    zv.scrollTop = fy * zi.offsetHeight + zi.offsetTop - cy;
+  }
+  function zFit() {
+    if (!zi.naturalWidth) return;
+    Z.fit = Math.min(innerWidth, innerHeight * zi.naturalWidth / zi.naturalHeight);
+    Z.s = 1;
+    zi.style.width = Z.fit + 'px';
+  }
+  function zOpen(src) { zi.style.width = ''; zi.onload = zFit; zi.src = src; zv.classList.add('on'); }
+  const zClose = () => { zv.classList.remove('on'); zi.removeAttribute('src'); };
+  const zDist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  zv.addEventListener('touchstart', e => { if (e.touches.length === 2) { Z.d0 = zDist(e.touches); Z.s0 = Z.s; } }, { passive: true });
+  zv.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || !Z.d0) return;
+    e.preventDefault();
+    const t = e.touches;
+    zSet(Z.s0 * zDist(t) / Z.d0, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+  }, { passive: false });
+  zv.addEventListener('touchend', e => {
+    if (e.touches.length < 2) Z.d0 = 0;
+    if (e.touches.length || e.changedTouches.length !== 1) return;
+    const now = Date.now(), t = e.changedTouches[0];
+    if (now - Z.tap < 300) { e.preventDefault(); zSet(Z.s > 1 ? 1 : 2.5, t.clientX, t.clientY); Z.tap = 0; } else Z.tap = now;
+  });
+  zv.addEventListener('dblclick', e => zSet(Z.s > 1 ? 1 : 2.5, e.clientX, e.clientY));
+  $('#zx').addEventListener('click', zClose);
+  addEventListener('resize', () => { if (zv.classList.contains('on')) zFit(); });
+  $('#dtMedia').addEventListener('click', e => {
+    if (!e.target.closest('#zBtn') || !dt) return;
+    const sl = $('#dtMedia .gslide');
+    const i = sl ? Math.round(sl.scrollLeft / sl.clientWidth) : 0;
+    zOpen(photosOf(dt)[i] || photosOf(dt)[0]);
+  });
+  // 12/28 사이즈표: sizes[].dim = [[항목, 값]] (cm)
+  const dimsOf = p => (GB_PAGE && hasSizes(p) ? p.sizes.filter(z => Array.isArray(z.dim) && z.dim.length) : []);
+  function openSizeTable() {
+    const zs = dimsOf(dt), ls = [...new Set(zs.flatMap(z => z.dim.map(d => d[0])))];
+    $('#szBody').innerHTML = `<table><tr><th>사이즈</th>${ls.map(l => `<th>${esc(l)}</th>`).join('')}</tr>${zs.map(z =>
+      `<tr${z.size === dtSize ? ' class="on"' : ''}><th>${esc(z.size)}</th>${ls.map(l => `<td>${esc((z.dim.find(d => d[0] === l) || [])[1] || '-')}</td>`).join('')}</tr>`).join('')}</table>`;
+    $('#szDlg').showModal();
+  }
+  $('#szDlg').addEventListener('click', e => { if (e.target === e.currentTarget || e.target.closest('[data-szx]')) $('#szDlg').close(); });
+  // 12/29 shop01: 값이 1개뿐인 옵션(프리사이즈·단일 컬러) = 선택 없이 자동 적용, 글자로만 표시
+  function s01One() {
+    if (!S01) return;
+    if (hasSizes(dt) && dt.sizes.length === 1) dtSize = dt.sizes[0].size;
+    if (colorsOf(dt).length === 1) dtColor = colorsOf(dt)[0];
+  }
+  // 12/29 shop01: 상세 맨 아래 상품 정보 (컬러·사이즈·실측). 없는 정보는 표시 안 함
+  function s01Info(p) {
+    let box = $('#dtInfoTb');
+    if (!box) { $('#dtDetails').insertAdjacentHTML('afterend', '<section id="dtInfoTb" class="s01info"></section>'); box = $('#dtInfoTb'); }
+    const zs = dimsOf(p), ls = [...new Set(zs.flatMap(z => z.dim.map(d => d[0])))];
+    const rows = [colorsOf(p).length && ['컬러', colorsOf(p).map(colorTxt).join(', ')], hasSizes(p) && ['사이즈', p.sizes.map(z => z.size).join(', ')]].filter(Boolean);
+    box.hidden = !rows.length;
+    box.innerHTML = '<h3>상품 정보</h3><dl>' + rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>'
+      + (zs.length ? `<div class="tw"><table><caption>실측 사이즈 (단위 cm)</caption><tr><th scope="col">사이즈</th>${ls.map(l => `<th scope="col">${esc(l)}</th>`).join('')}</tr>${zs.map(z =>
+        `<tr><th scope="row">${esc(z.size)}</th>${ls.map(l => `<td>${esc((z.dim.find(d => d[0] === l) || [])[1] || '-')}</td>`).join('')}</tr>`).join('')}</table></div><p>측정 방법에 따라 1~2cm 오차가 있을 수 있습니다</p>` : '');
+  }
+  function renderDetail() {
+    const p = dt;
+    if (S01) s01Info(p);
+    const same = hasSizes(p) && p.sizes.every(z => sizePrice(p, z.size) === minPrice(p));
+    $('#dtPrice').textContent = dtSize ? won(sizePrice(p, dtSize)) : priceLabel(p);
+    renderGbBox(p);
+    $('#dtSizeSec').hidden = !hasSizes(p);
+    const dz = dimsOf(p), dOn = dz.find(z => z.size === dtSize);
+    $('#dtDim').hidden = S01 || !dOn;
+    $('#dtDim').textContent = dOn ? dOn.dim.map(d => d.join(' ')).join(' · ') + ' cm' : '';
+    $('#dtSizes').innerHTML = hasSizes(p) ? (dz.length && !S01 ? '<button type="button" class="btn chip lbtn" data-szt><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>사이즈표</button>' : '') + p.sizes.map(z => `<button class="btn chip${z.size === dtSize ? ' on' : ''}" data-size="${esc(z.size)}"${noCombo(p, z.size, dtColor) ? ' disabled' : ''}>${esc(z.size)}${same ? '' : `<small>${won(sizePrice(p, z.size))}</small>`}</button>`).join('') : '';
+    $('#dtColorSec').hidden = !colorsOf(p).length;
+    $('#dtColors').innerHTML = (GB_PAGE ? labelsOf(p).map((u, i, a) => `<button type="button" class="btn chip lbtn" data-lb="${i}" aria-label="컬러 번호 사진 크게 보기"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>컬러표${a.length > 1 ? i + 1 : ''}</button>`).join('') : '') + colorsOf(p).map(c => `<button class="btn chip${c === dtColor ? ' on' : ''}" data-color="${esc(c)}"${hasSizes(p) && p.sizes.every(z => noCombo(p, z.size, c)) ? ' disabled' : ''}>${esc(colorTxt(c))}</button>`).join('');
+    const lb = GB_PAGE ? [] : labelsOf(p);  // 12/28 럭키픽 = 컬러 칸의 [컬러표] 버튼으로 확대
+    $('#dtLabels').hidden = !lb.length;
+    if ($('#dtLabels').dataset.k !== lb.join('|')) {  // 같은 사진이면 다시 그리지 않음 (깜빡임 방지)
+      $('#dtLabels').dataset.k = lb.join('|');
+      $('#dtLabels').innerHTML = lb.map((u, i) => `<button type="button" data-lb="${i}" aria-label="컬러 번호 사진 크게 보기"><img src="${esc(u)}" alt="컬러 번호 사진 ${i + 1}"></button>`).join('');
+    }
+    if (S01) {
+      if (hasSizes(p) && p.sizes.length === 1) $('#dtSizes').innerHTML = `<span class="one">${esc(dtSize)}</span>`;
+      if (colorsOf(p).length === 1) $('#dtColors').innerHTML = `<span class="one">${esc(colorTxt(dtColor))}</span>`;
+    }
+    const sel = [hasSizes(p) ? dtSize || '사이즈 미선택' : '', colorsOf(p).length ? colorTxt(dtColor) || '컬러 미선택' : ''].filter(Boolean);
+    $('#dtSel').hidden = !sel.length;
+    $('#dtSel').textContent = '선택: ' + sel.join(' / ');
+    const out = soldOut(p);
+    $('#dtSold').hidden = !out;
+    $('#dtAdd').disabled = out;
+    $('#dtAdd').hidden = askPrice(p);
+    $('#dtOrder').disabled = out;
+    $('#dtOrder').classList.toggle('ask', !out && askPrice(p));  // 문의형: 테두리 버튼
+    $('#dtOrder').dataset.ptype = p.ptype || '라이브';
+    // 12/29 옵션을 모두 고르기 전 = 연회색 버튼 (누르면 고를 칸 안내)
+    const need = GB_PAGE && !out && !askPrice(p) && ((hasSizes(p) && !dtSize) || (colorsOf(p).length > 0 && !dtColor));
+    $('#dtOrder').classList.toggle('wait', need);
+    $('#dtOrder').textContent = out ? '품절' : askPrice(p) ? '문의하기' : need ? '옵션을 선택해 주세요' : '주문하기';
+  }
+  // 12/19 공구 정보 박스 3줄: 공구가 / 기간(+남은 시간) / 배송
+  function renderGbBox(p) {
+    const box = $('#dtGb');
+    const gb = ptypeOf(p) === '공구';
+    box.hidden = true;  // 12/28 정보 박스(공구가·기간·배송) 대신 하단에 상품명·가격 고정. 배송 안내는 주문서에서 1번
+    $('#dtPin').hidden = !gb;
+    $('#dtTrack').hidden = !GB_PAGE || !store.get('track', null);
+    const due = dueOf(p);
+    $('#dtDue').hidden = !due;
+    $('#dtDue').classList.toggle('today', !!due && due.today);
+    $('#dtDue').textContent = !due ? '' : due.today ? due.when + ' · ' + due.left : due.txt;
+    $('#dtPrice').hidden = gb;
+    if (gb) { $('#dtPinName').textContent = showName(p); $('#dtPinPrice').textContent = dtSize && !(S01 && askPrice(p)) ? won(sizePrice(p, dtSize)) : priceLabel(p); }
+  }
+  // 1분마다: 공구 상세 남은 시간 갱신, 마감 지난 공구는 목록에서 빼기
+  setInterval(() => {
+    if (detail.open && dt && ptypeOf(dt) === '공구') {
+      if (dt.end_at && new Date(dt.end_at).getTime() <= nowMs()) { detail.close(); toast(S01 ? '판매 종료된 상품입니다' : '마감된 공구입니다'); } else renderGbBox(dt);
+    }
+    const before = products.length;
+    allProducts = allProducts.filter(p => !(ptypeOf(p) === '공구' && p.end_at && new Date(p.end_at).getTime() <= nowMs()));
+    products = allProducts.filter(inPage);
+    if (products.length !== before) render(); else renderDue();
+  }, 6e4);
+  // 목록 갱신 시 상세도 최신 상태로 (선택한 옵션이 사라졌으면 선택 해제)
+  function refreshDetail() {
+    if (!detail.open) return;
+    const p = products.find(x => x.id === dt.id);
+    if (!p) { detail.close(); return toast('판매 종료된 상품입니다'); }
+    dt = p;
+    if (dtSize && !(hasSizes(p) && p.sizes.some(z => z.size === dtSize))) dtSize = '';
+    if (dtColor && !colorsOf(p).includes(dtColor)) dtColor = '';
+    if (noCombo(p, dtSize, dtColor)) dtSize = '';
+    s01One();
+    renderDetail();
+  }
+  detail.addEventListener('click', e => {
+    if (e.target.closest('[data-close]')) return detail.close();
+    if (e.target.closest('#zv,#zx')) return;
+    if (e.target.closest('[data-szt]')) return openSizeTable();
+    const lb = e.target.closest('[data-lb]');
+    if (lb) return zOpen(labelsOf(dt)[lb.dataset.lb]);
+    const b = e.target.closest('[data-size],[data-color]');
+    if (!b) return;
+    if (b.dataset.size != null) { dtSize = b.dataset.size; $('#dtSizeSec').classList.remove('need'); }
+    else { dtColor = b.dataset.color; $('#dtColorSec').classList.remove('need'); }
+    if (noCombo(dt, dtSize, dtColor)) {  // 고른 사이즈가 없는 컬러 → 사이즈 다시 선택
+      toast(`${colorTxt(dtColor)}은 ${dtSize} 사이즈가 없습니다`);
+      dtSize = '';
+    }
+    renderDetail();
+  });
+  detail.addEventListener('close', () => {
+    zClose();
+    if ($('#szDlg').open) $('#szDlg').close();
+    $('#dtDetails').innerHTML = '';  // 닫으면 아직 안 받은 세부 사진 취소
+    if ((window.history.state || {}).detail) window.history.back();
+  });
+  window.addEventListener('popstate', () => { if (detail.open) detail.close(); });
+  detail.addEventListener('cancel', e => { if (zv.classList.contains('on')) { e.preventDefault(); zClose(); } });  // 뒤로(Esc) = 확대 먼저 닫기
+
+  // 필수 옵션 미선택: 안내 + 빨간 테두리 + 해당 칸으로 이동
+  function optionMissing() {
+    const miss = ptypeOf(dt) === '공구' && colorsOf(dt).length && !dtColor ? ['#dtColorSec', '컬러를 선택해 주세요'] : hasSizes(dt) && !dtSize ? ['#dtSizeSec', '사이즈를 선택해 주세요'] : colorsOf(dt).length && !dtColor ? ['#dtColorSec', '컬러를 선택해 주세요'] : null;
+    if (!miss) return false;
+    $(miss[0]).classList.add('need');
+    $(miss[0]).scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toast(miss[1]);
+    return true;
+  }
+  function qtyFullMsg(p) {
+    return p.kind === '샘플' ? '샘플은 1인 1개까지 담을 수 있습니다' : `같은 상품은 최대 ${MAX_QTY}개까지 담을 수 있습니다`;
+  }
+  $('#dtAdd').onclick = () => {
+    if (askPrice(dt)) return;
+    if (optionMissing()) return;
+    if (productQty(dt.id) >= maxQty(dt)) return toast(qtyFullMsg(dt));
+    const k = keyOf(dt.id, dtSize, dtColor);
+    cart[k] = (cart[k] || 0) + 1;
+    off.delete(k);
+    saveCart();
+    render();
+    detail.close();
+    toast(GB_PAGE ? '담기 완료 · 아직 주문 전입니다' : '장바구니에 담았습니다');
+  };
+  $('#dtOrder').onclick = async () => {
+    if (askPrice(dt)) {  // 상품정보 복사 후 카톡 채널로 이동
+      const opt = [dtSize && '사이즈: ' + dtSize, dtColor && '컬러: ' + colorTxt(dtColor)].filter(Boolean);
+      await copy(['[가격 문의] ' + dt.name, ...opt, '상품번호: ' + dt.id].join('\n'));
+      toast('상품정보 복사 완료 · 카톡 창에 붙여넣기');
+      return setTimeout(() => { location.href = C.CS_URL; }, 900);
+    }
+    if (optionMissing()) return;
+    orderNow(dt, dtSize, dtColor);
+  };
+
+  // ─── 요청상품 ───
+  const reqDlg = $('#reqDlg');
+  reqDlg.addEventListener('click', e => { if (e.target.matches('[data-close]')) reqDlg.close(); });
+  // 상품명·가격 입력 + 캡처 전송 체크 시에만 담기 활성화
+  const reqReady = () => { $('#reqAdd').disabled = !($('#rName').value.trim() && $('#rPrice').value && $('#rSent').checked); };
+  $('#rPrice').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 9); });
+  ['#rName', '#rPrice', '#rSent'].forEach(s => $(s).addEventListener('input', reqReady));
+  $('#rSent').addEventListener('change', reqReady);
+
+  $('#reqOpen').onclick = () => {
+    $('#rName').value = '';
+    $('#rPrice').value = '';
+    $('#rSent').checked = false;
+    $('#reqErr').textContent = '';
+    reqReady();
+    reqDlg.showModal();
+  };
+  $('#reqAdd').onclick = () => {
+    if (reqs.length >= 10) return ($('#reqErr').textContent = '요청상품은 10개까지 담을 수 있습니다');
+    reqs.push({ key: Date.now() + Math.random().toString(36).slice(2, 6), name: $('#rName').value.trim(), price: Number($('#rPrice').value) });
+    saveCart();
+    render();
+    reqDlg.close();
+    toast('요청상품을 담았습니다');
+  };
+
+  // ─── 주문 단계 ───
+  function show(step, push = true) {
+    const cur = [...dlg.querySelectorAll('.step')].find(s => !s.hidden);
+    if (push && cur) history.push(cur.id.slice(2));
+    dlg.querySelectorAll('.step').forEach(s => { s.hidden = s.id !== 's-' + step; });
+    dlg.scrollTop = 0;
+    // 진행 막대: 담은 상품 1 · 주문자 2 · 고객확인/배송 3 · 확인 4 (12/17-2 입금자 단계 = 확인 화면에 합침, 완료 화면은 숨김)
+    const n = { cart: 1, who: 2, check: 3, addr: 3, review: 4 }[step];
+    $('#progress').hidden = !n;
+    if (n) { $('#progBar').style.width = (n * 25) + '%'; 
+      if (GB_PAGE) $('#progLbl').innerHTML = ['상품', '주문자', '배송지', '확인'].map((t, i) => `<span${i === n - 1 ? ' class="on" aria-current="step"' : ''}>${t}</span>`).join('');
+      else $('#progLbl').textContent = n + ' / 4 단계'; }
+  }
+  dlg.addEventListener('click', e => {
+    if (e.target.matches('[data-back]')) show(history.pop() || 'cart', false);
+    if (e.target.matches('[data-close]')) dlg.close();
+  });
+  dlg.addEventListener('close', () => {
+    if (!$('#s-done').hidden) {
+      st = { found: null, needAddr: false, needCC: false };
+      ['#fZip', '#fAddr', '#fDetail', '#fCC'].forEach(s => { $(s).value = ''; });
+      $('#fTerms').checked = false;
+      $('#fMatch').checked = false;
+      sendReady();
+    }
+  });
+
+  function renderCart() {
+    if (GB_PAGE) return renderGbCart();
+    const list = items();
+    $('#cartList').innerHTML = list.map(p => `<li>
+      ${p.img ? `<img class="thumb" src="${esc(p.img)}" alt="">` : '<span class="thumb"></span>'}
+      <span class="name">${itemName(p)}${p.req ? '<br><span class="pid">목록에 없는 상품</span>' : ''}
+      ${!p.req && (p.qty > 1 || p.max > 1) ? `<br><span class="qty"><button class="btn small" data-dec="${esc(p.key)}" ${p.qty <= 1 ? 'disabled' : ''}>−</button><b>${p.qty}</b><button class="btn small" data-inc="${esc(p.key)}" ${p.qty >= p.max ? 'disabled' : ''}>+</button></span>` : ''}</span>
+      <b>${won(p.price * p.qty)}</b><button class="btn small" ${p.req ? `data-rmreq="${p.key}"` : `data-rm="${esc(p.key)}"`}>삭제</button></li>`).join('');
+    $('#cartSum').textContent = won(sum(list));
+    $('#toWho').disabled = list.length === 0;
+  }
+  // 12/29 공구·shop01 장바구니: 체크한 상품만 주문. 삭제 = 선택삭제·전체삭제
+  function renderGbCart() {
+    const list = items(), on = picked();
+    $('#cartTools').hidden = !list.length;
+    $('#ckAll').checked = !!list.length && on.length === list.length;
+    $('#ckTxt').textContent = `전체선택 (${on.length}/${list.length})`;
+    $('#rmSel').disabled = !on.length;
+    $('#cartList').innerHTML = list.map(p => {
+      const opt = [p.size, colorTxt(p.color)].filter(Boolean).join(' / ');
+      return `<li class="ci"><label class="ckb"><input type="checkbox" data-ck="${esc(p.key)}" aria-label="${esc(p.name)} 선택"${off.has(p.key) ? '' : ' checked'}></label>
+      ${p.img ? `<img class="thumb" src="${esc(p.img)}" alt="">` : '<span class="thumb"></span>'}
+      <div class="cn"><div class="nm">${esc(p.base)}</div>${opt ? `<div class="op">${esc(opt)}</div>` : ''}
+      <div class="cr">${p.qty > 1 || p.max > 1 ? `<span class="qty"><button type="button" data-dec="${esc(p.key)}" aria-label="수량 줄이기"${p.qty <= 1 ? ' disabled' : ''}>−</button><b>${p.qty}</b><button type="button" data-inc="${esc(p.key)}" aria-label="수량 늘리기"${p.qty >= p.max ? ' disabled' : ''}>+</button></span>` : '<span></span>'}<span class="pr">${won(p.price * p.qty)}</span></div></div></li>`;
+    }).join('') || '<li class="none">담은 상품이 없습니다</li>';
+    $('#cartSum').textContent = won(sum(on));
+    $('#toWho').disabled = !on.length;
+  }
+  $('#cartList').addEventListener('change', e => {
+    const k = e.target.dataset.ck;
+    if (k == null) return;
+    if (e.target.checked) off.delete(k); else off.add(k);
+    // 목록을 다시 그리지 않고 합계만 변경 (누른 칸 유지)
+    const list = items(), on = picked();
+    $('#ckAll').checked = on.length === list.length;
+    $('#ckTxt').textContent = `전체선택 (${on.length}/${list.length})`;
+    $('#rmSel').disabled = $('#toWho').disabled = !on.length;
+    $('#cartSum').textContent = won(sum(on));
+  });
+  $('#ckAll').addEventListener('change', e => {
+    off.clear();
+    if (!e.target.checked) items().forEach(p => off.add(p.key));
+    renderCart();
+  });
+  function removeItems(list, msg) {
+    if (!list.length || !confirm(msg)) return;
+    list.forEach(p => { delete cart[p.key]; off.delete(p.key); });
+    saveCart();
+    render();
+    renderCart();
+  }
+  $('#rmSel').onclick = () => { const l = picked(); removeItems(l, `선택한 상품 ${l.length}개를 삭제할까요?`); };
+  $('#rmAll').onclick = () => removeItems(items(), '담은 상품을 모두 삭제할까요?');
+  $('#cartList').addEventListener('click', e => {
+    const b = e.target.closest('[data-rm],[data-rmreq],[data-inc],[data-dec]');
+    if (!b) return;
+    if (b.dataset.inc) {
+      const it = items().find(x => x.key === b.dataset.inc);
+      if (it && it.qty < it.max) cart[b.dataset.inc] += 1;
+    }
+    else if (b.dataset.dec) cart[b.dataset.dec] = Math.max(cart[b.dataset.dec] - 1, 1);
+    else if (b.dataset.rm) delete cart[b.dataset.rm];
+    else reqs = reqs.filter(r => r.key !== b.dataset.rmreq);
+    saveCart();
+    render();
+    renderCart();
+  });
+
+  function openOrder() {
+    history = [];
+    renderCart();
+    show('cart', false);
+    dlg.showModal();
+    if (GB_PAGE && document.activeElement) document.activeElement.blur();  // 열자마자 체크칸에 테두리가 생기지 않게
+  }
+  $('#orderBtn').onclick = openOrder;
+  $('#toWho').onclick = () => show('who');
+
+  $('#fName').addEventListener('input', () => { $('#fDep').value = ''; });  // 주문자 바뀌면 입금자명 다시 채움
+  $('#fPhone').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 11); });
+  $('#fCC').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^P0-9]/g, ''); });
+  $('#fZip').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); });
+
+  const v = s => $(s).value.trim();
+
+  $('#toLookup').onclick = async () => {
+    const err = $('#whoErr');
+    err.textContent = '';
+    if (!v('#fName')) return (err.textContent = '주문자 이름을 입력해 주세요');
+    if (!/^01\d{9}$/.test(api.normPhone(v('#fPhone')))) return (err.textContent = '전화번호 11자리를 입력해 주세요');
+    const btn = $('#toLookup');
+    btn.disabled = true;
+    try {
+      const res = await api.lookupBuyer(v('#fName'), v('#fPhone'));
+      if (res.found) {
+        st.found = res;
+        $('#maskInfo').innerHTML = `
+          <div><dt>이름</dt><dd>${esc(v('#fName'))}</dd></div>
+          <div><dt>우편번호</dt><dd>${esc(res.zipcode) || '-'}</dd></div>
+          <div><dt>주소</dt><dd>${esc(res.address) || '-'}</dd></div>
+          <div><dt>통관부호</dt><dd>${esc(res.customs_code) || '미등록'}</dd></div>`;
+        show('check');
+      } else {
+        st = { found: null, needAddr: true, needCC: true };
+        openAddr('신규 고객 배송 정보');
+      }
+    } catch (e) {
+      err.textContent = '조회 실패: ' + e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('#checkYes').onclick = () => {
+    st.needAddr = false;
+    st.needCC = !st.found.has_customs;
+    if (st.needCC) openAddr('통관부호 등록');
+    else openPay();
+  };
+  // 수정: 등록된 배송지·통관부호를 채운 상태로 열기 → 주문 시 고객DB 최신 값으로 덮어씀
+  $('#checkNo').onclick = () => {
+    st.needAddr = true;
+    st.needCC = true;
+    $('#fZip').value = st.found.zipcode || '';
+    $('#fAddr').value = st.found.address || '';
+    $('#fDetail').value = '';
+    $('#fCC').value = st.found.customs_code || '';
+    openAddr('배송 정보 수정');
+  };
+
+  function openAddr(title) {
+    $('#addrTitle').textContent = title;
+    $('#addrFields').hidden = !st.needAddr;
+    $('#ccFields').hidden = !st.needCC;
+    $('#addrErr').textContent = '';
+    if (st.needAddr) loadPost();
+    show('addr');
+  }
+
+  // 12/29 주소 검색 스크립트 = 배송지 칸을 열 때만 받음
+  let postJs = null;
+  const loadPost = () => postJs || (postJs = new Promise(res => {
+    const s = document.createElement('script');
+    s.src = 'https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+    s.onload = () => res();
+    s.onerror = () => { postJs = null; res(); };
+    document.head.appendChild(s);
+  }));
+  $('#addrSearch').onclick = async () => {
+    await loadPost();
+    if (!(window.daum && window.daum.Postcode)) return toast('주소 검색을 불러오지 못했습니다. 직접 입력해 주세요');
+    const box = $('#postcodeBox');
+    box.hidden = false;
+    box.innerHTML = '';
+    new window.daum.Postcode({
+      width: '100%',
+      height: '100%',
+      oncomplete: d => {
+        $('#fZip').value = d.zonecode;
+        $('#fAddr').value = d.roadAddress || d.jibunAddress;
+        box.hidden = true;
+        $('#fDetail').focus();
+      },
+    }).embed(box);
+  };
+
+  $('#toPay').onclick = () => {
+    const err = $('#addrErr');
+    err.textContent = '';
+    if (st.needAddr) {
+      if (!/^\d{5}$/.test(v('#fZip'))) return (err.textContent = '우편번호 5자리를 입력해 주세요');
+      if (!v('#fAddr')) return (err.textContent = '주소를 입력해 주세요');
+    }
+    if (st.needCC && !/^P\d{12}$/.test(v('#fCC'))) return (err.textContent = '통관부호는 P + 숫자 12자리입니다');
+    openPay();
+  };
+
+  // 12/17-2 입금자 화면 없음: 입금자명 기본 = 주문자명 → 바로 최종 확인
+  function openPay() {
+    if (!v('#fDep')) $('#fDep').value = v('#fName');
+    $('#depFields').hidden = v('#fDep') === v('#fName');
+    $('#depToggle').hidden = !$('#depFields').hidden;
+    openReview();
+  }
+  $('#depToggle').onclick = () => { $('#depFields').hidden = false; $('#depToggle').hidden = true; $('#fDep').focus(); };
+  $('#fDep').addEventListener('input', () => {
+    const dd = $('#depVal');
+    if (dd) dd.textContent = v('#fDep') || '-';
+  });
+
+  const fullAddr = () => [v('#fAddr'), v('#fDetail')].filter(Boolean).join(' ');
+
+  // 12/27 공구 주문 확인·완료: 상품별 사진(라벨 사진 우선, 자르지 않음) + 컬러 번호·사이즈·수량 크게. 같은 상품은 사진 1번만
+  function bigItems(list) {
+    const groups = [];
+    list.forEach(p => {
+      const g = groups.find(x => x.id === p.id);
+      if (g) g.rows.push(p); else groups.push({ id: p.id, labels: p.labels || [], img: p.img, base: p.base, rows: [p] });
+    });
+    return groups.map(g => {
+      const ph = g.labels.length ? g.labels : [g.img].filter(Boolean);
+      return `<li class="big">${ph.length ? `<div class="lbls${g.labels.length ? '' : ' one'}">${ph.map(u => `<img src="${esc(u)}" alt="">`).join('')}</div>` : ''}
+        <div class="bn">${esc(g.base)}</div>
+        ${g.rows.map(p => `<div class="bo"><div>${p.color || p.size ? `<strong>${esc(colorBig(p.color) || p.size)}</strong>` : ''}<span>${p.color && p.size ? esc(p.size) + ' · ' : ''}수량 ${p.qty}개</span>${p.no ? `<em>주문번호 ${esc(p.no)}</em>` : ''}</div><b>${won(p.price * p.qty)}</b></div>`).join('')}</li>`;
+    }).join('');
+  }
+
+  function openReview() {
+    const err = $('#sendErr');
+    err.textContent = '';
+    const list = picked();
+    if (!list.length) return (err.textContent = '담은 상품이 없습니다');
+    const addr = st.needAddr ? `(${v('#fZip')}) ${fullAddr()}` : `${st.found.zipcode} ${st.found.address}`;
+    const rows = [
+      ['주문자', v('#fName')],
+      ['전화번호', phoneDash(api.normPhone(v('#fPhone')))],
+      ['닉네임', v('#fNick') || '-'],
+      ['고객구분', st.found ? '기존' : '신규'],
+      ['배송지', addr + (st.needAddr && st.found ? ' (변경)' : '')],
+      ['입금자명', v('#fDep')],
+    ];
+    $('#reviewInfo').innerHTML = rows.map(([k, val]) => `<div><dt>${k}</dt><dd${k === '입금자명' ? ' id="depVal"' : ''}>${esc(val)}</dd></div>`).join('');
+    $('#reviewList').innerHTML = GB_PAGE ? bigItems(list) : list.map(p => `<li><span class="name">${itemName(p)}${p.qty > 1 ? ` × ${p.qty}` : ''}</span><b>${won(p.price * p.qty)}</b></li>`).join('');
+    $('#reviewSum').textContent = won(sum(list));
+    $('#reviewSumLbl').textContent = gbReserve() ? '공구 확정 후 입금하실 금액' : '입금하실 금액';  // 12/21
+    $('#reviewGb').hidden = !list.some(p => !p.req && (products.find(x => x.id === p.id) || {}).ptype === '공구');  // 12/19 공구 배송 안내
+    const colored = GB_PAGE ? list.filter(p => p.color) : [];
+    $('#matchBox').hidden = !colored.length;
+    $('#matchTxt').textContent = colored.length && colored.every(p => p.labels.length && isNum(p.color)) ? '사진의 번호와 주문한 번호가 같습니다' : '주문한 컬러·사이즈·수량이 맞습니다';
+    $('#fMatch').checked = false;
+    sendReady();
+    show('review');
+  }
+
+  // 주문 안내: 한 줄 = 항목 1개, "제목: 내용" → 제목 굵게, "개인정보처리방침"은 링크
+  function renderNotice() {
+    $('#noticeList').innerHTML = notice.text.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+      const i = l.indexOf(':');
+      const html = i > 0 ? `<b>${esc(l.slice(0, i))}</b>: ${esc(l.slice(i + 1).trim())}` : esc(l);
+      return `<li>${html.replace(/개인정보처리방침/g, '<a href="privacy.html" target="_blank">개인정보처리방침</a>')}</li>`;
+    }).join('');
+  }
+  // 12/27 공구 컬러 상품: 번호 확인 체크도 필수
+  function sendReady() { $('#send').disabled = !($('#fTerms').checked && ($('#matchBox').hidden || $('#fMatch').checked)); }
+  ['#fTerms', '#fMatch'].forEach(s => $(s).addEventListener('change', sendReady));
+
+  $('#send').onclick = async () => {
+    const btn = $('#send');
+    $('#sendErr').textContent = '';
+    if (!v('#fDep')) {
+      $('#depFields').hidden = false; $('#depToggle').hidden = true;
+      return ($('#sendErr').textContent = '입금자명을 입력해 주세요');
+    }
+    btn.disabled = true;
+    let buyer = null;
+    if (st.needAddr) buyer = { zipcode: v('#fZip'), address: fullAddr() };
+    if (st.needCC) buyer = { ...(buyer || {}), customs_code: v('#fCC') };
+    const lines = picked().filter(p => !p.req);
+    try {
+      const res = await api.submitOrder({
+        p_name: v('#fName'),
+        p_phone: v('#fPhone'),
+        p_nickname: v('#fNick'),
+        p_depositor: v('#fDep'),
+        p_items: lines.map(p => ({ id: p.id, qty: p.qty, size: p.size || null, color: p.color || null })),
+        p_buyer: buyer,
+        p_requests: reqs.map(r => ({ name: r.name, price: r.price })),
+        p_agree_ver: notice.ver,
+      });
+      const sent = [...new Map(lines.map(p => [p.id, products.find(x => x.id === p.id).name]))];  // [[상품ID, 이름]]
+      lastLines = lines;
+      if (GB_PAGE) store.set('track', { n: v('#fName'), p: v('#fPhone') });  // 12/28 이 휴대폰의 주문조회 자동 입력
+      if (GB_PAGE) lines.forEach(p => { delete cart[p.key]; }); else cart = {};  // 체크 해제한 상품은 장바구니에 남김
+      reqs = [];
+      saveCart();
+      await refresh();  // 12/21 이 주문으로 목표 도달했는지 반영 후 완료 화면
+      showDone(res, sent);
+    } catch (e) {
+      $('#sendErr').textContent = '전송 실패: ' + e.message;
+      if (/주문 안내가 변경/.test(e.message)) { $('#noticeBox').open = true; refresh(); }
+    } finally {
+      sendReady();
+    }
+  };
+
+  // 11/22 주문 완료 thanku (결과창 열릴 때만 로드 · 2회 재생 3000ms×2 뒤 정지본 · reduced-motion = 정지본만)
+  function thanku() {
+    const im = new Image(120, 120);
+    im.className = 'thx'; im.alt = '감사합니다'; im.decoding = 'async';
+    const rm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    im.src = 'img/thanku.webp';
+    // 2회 재생 뒤(reduced-motion = 로드 즉시) 현재 프레임을 캔버스로 고정해 정지
+    const freeze = () => { try { const c = document.createElement('canvas'); c.width = c.height = 120; c.className = 'thx'; c.style.animation = 'none'; c.getContext('2d').drawImage(im, 0, 0, 120, 120); im.replaceWith(c); } catch (e) {} };
+    if (rm) im.onload = freeze; else setTimeout(freeze, 350 + 6000);
+    return im;
+  }
+  let lastLines = [];  // 12/27 방금 보낸 주문 (완료 화면 사진·번호 표시)
+  const kstTxt = ms => { const d = kd(ms), z = n => String(n).padStart(2, '0'); return `${d.getUTCFullYear()}.${z(d.getUTCMonth() + 1)}.${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`; };
+  function showDone(res, sent) {
+    const sold = res.sold_out || [];
+    const ordered = new Set(res.orders.map(o => o.product_id));
+    const missing = sent.filter(([id, name]) => !ordered.has(id) && !sold.includes(name)).length;
+    const gbDone = GB_PAGE ? res.orders.map(o => {
+      const l = lastLines.find(x => x.id === o.product_id && x.raw === o.product_name) || lastLines.find(x => x.id === o.product_id && (x.size || '') === (o.size || '')) || {};
+      return { id: o.product_id, base: o.product_name, labels: [], ...l, price: o.amount / o.qty, qty: o.qty, no: o.order_no };
+    }) : [];
+    $('#doneCap').hidden = !gbDone.length;
+    $('#doneTrack').hidden = !GB_PAGE;
+    $('#doneCs').href = C.CS_URL;
+    $('#doneInfo').innerHTML = `
+      ${res.bundle_no ? `<p>묶음번호 <b>${esc(res.bundle_no)}</b></p>` : ''}
+      ${gbDone.length ? `<p class="note">접수일시 ${kstTxt(nowMs())}</p>` : ''}
+      <ul class="list">${gbDone.length ? bigItems(gbDone) : res.orders.map(o => `<li><span class="name">${esc(o.product_name)}${o.qty > 1 ? ` × ${o.qty}` : ''}<br><span class="pid">주문번호 ${esc(o.order_no)}</span></span><b>${won(o.amount)}</b></li>`).join('')}</ul>
+      ${sold.length ? `<p class="err">품절로 제외: ${sold.map(esc).join(', ')}</p>` : ''}
+      ${missing > 0 ? `<p class="err">판매 종료된 상품 ${missing}개는 제외되었습니다.</p>` : ''}`;
+    $('#bankName').textContent = `${C.BANK.name} · 예금주 ${C.BANK.holder}`;
+    $('#bankAcc').textContent = C.BANK.account;
+    $('#doneSum').textContent = won(res.total);
+    $('#copySum').dataset.v = String(res.total);
+    $('#doneDep').textContent = `입금자명: ${res.depositor}`;
+    // 12/21 공구 목표: 미확정 = 예약접수(계좌 숨김), 확정 = 다음날 23:59까지 입금
+    const g = gbGroup(res.orders.map(o => o.product_id)), rsv = !!g && !g.confirmed;
+    $('#doneTitle').textContent = rsv ? '예약 접수되었습니다' : '주문서가 접수되었습니다';
+    $('#doneBank').hidden = rsv;
+    $('#doneGb').hidden = !g;
+    $('#doneGb').textContent = !g ? '' : rsv ? `목표 ${g.target}개가 모이면 공구가 확정되고 입금 안내를 드립니다. 지금은 입금하지 마세요.`
+      : `공구 확정 · ${dueTxt()}까지 입금해 주세요. 기한이 지나면 자동 취소됩니다.`;
+    $('#doneShip').hidden = rsv;
+    history = [];
+    const sd = $('#s-done');
+    sd.querySelector('.thx')?.remove();
+    sd.prepend(thanku());
+    show('done', false);
+  }
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      const t = document.createElement('textarea');
+      t.value = text;
+      document.body.appendChild(t);
+      t.select();
+      document.execCommand('copy');
+      t.remove();
+    }
+    toast('복사되었습니다');
+  }
+  $('#copyAcc').onclick = () => copy(C.BANK.account.replace(/-/g, ''));
+  $('#copySum').onclick = e => copy(e.target.dataset.v);
+
+  // ─── 시작 ───
+  if (S01) showCached();
+  refresh();
+  checkShop();
+  api.onLiveChange(onLive);
+  // 30초 반복 새로고침 대신: 화면을 다시 볼 때 1회 (휴대폰 잠금·다른 앱 다녀온 뒤 실시간 끊김 대비)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); checkShop(); } });
+})();
