@@ -194,7 +194,7 @@
     id: r.id, name: r.name, price: r.price, image_url: r.image_url, kind: r.kind, stock: r.stock, sizes: r.sizes,
     colors: r.colors, thumb_url: r.thumb_url, detail_urls: r.detail_urls, shown_at: r.shown_at,
     ptype: r.ptype, end_at: r.end_at, list_price: r.list_price, start_at: r.start_at, gb_no: r.gb_no,
-    label_urls: r.label_urls, no_combo: r.no_combo,
+    label_urls: r.label_urls, no_combo: r.no_combo, s01_tab: r.s01_tab,
   });
   function onLive(pl) {
     if (!pl || pl.table !== 'products' || !bizStart) return refresh();
@@ -282,6 +282,7 @@
   const bySlug = s => TYPES.find(t => t === s || SLUG[t] === s) || null;
   if (GB_PAGE) {
     document.body.classList.add('lp');
+    document.body.classList.toggle('s01', S01);
     $('#orderBtn').textContent = '담은 상품 주문';
     // 12/29 목록 버튼 = 큰 화살표, 담기 = 작은 장바구니 아이콘
     $('#detail .dt-top [data-close]').innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>목록';
@@ -473,10 +474,18 @@
     while (h && !h.classList.contains('gcat')) h = h.previousElementSibling;
     scrollTo({ top: (h || card).getBoundingClientRect().top + scrollY - catTop() - 12, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
+  // 12/29 shop01 탭: 관리자가 만든 탭(show_tabs.s01_tabs = [{id, name}]) + 맨 앞 [전체]. 누르면 그 탭 상품만, 상품 없는 탭은 숨김
+  let s01Tab = 0;
+  const s01Tabs = () => { const t = (showTabs || {}).s01_tabs; return (Array.isArray(t) ? t : []).filter(t => products.some(p => p.s01_tab === t.id)); };
   function gbCats(shown) {
+    if (S01) {
+      if (!s01Tabs().some(t => t.id === s01Tab)) s01Tab = 0;
+      const list = shown.filter(p => !s01Tab || p.s01_tab === s01Tab);
+      return list.length ? [{ name: '', list: list.sort((a, b) => soldOut(a) - soldOut(b) || sortCmp(a, b)) }] : [];
+    }
     const names = (showTabs || {}).gb_names || {};
     const map = new Map([['', []]]);
-    (S01 ? [4] : gbOrder()).forEach(n => {
+    gbOrder().forEach(n => {
       const list = shown.filter(p => gbOf(p) === n);
       if (!list.length) return;
       const name = String(names[n] || '').trim();
@@ -498,7 +507,7 @@
     });
   }
   function catSpy() {
-    if (catBar.hidden || Date.now() < catHold) return;
+    if (S01 || catBar.hidden || Date.now() < catHold) return;
     const hs = [...document.querySelectorAll('.gcat')];
     const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2 && scrollY > 0;
     let i = 0;
@@ -514,6 +523,7 @@
   }
   catBar.addEventListener('click', e => {
     const b = e.target.closest('button');
+    if (b && S01) { s01Tab = Number(b.dataset.tab); render(); scrollTo({ top: 0 }); return; }
     if (b) catGo([...catBar.children].indexOf(b), true);
   });
   if (GB_PAGE) {
@@ -537,6 +547,15 @@
     if (catBar.dataset.key !== key) {
       catBar.dataset.key = key;
       catBar.innerHTML = named.map(c => `<button type="button">${esc(c.name)}</button>`).join('');
+    }
+    if (S01) {
+      const tabs = s01Tabs(), k = JSON.stringify(tabs);
+      catBar.hidden = !tabs.length;
+      if (catBar.dataset.key !== k) {
+        catBar.dataset.key = k;
+        catBar.innerHTML = [{ id: 0, name: '전체' }, ...tabs].map(t => `<button type="button" data-tab="${t.id}">${esc(t.name)}</button>`).join('');
+      }
+      catOn([...catBar.children].findIndex(b => Number(b.dataset.tab) === s01Tab));
     }
     $('.top').classList.toggle('catted', !catBar.hidden);
     catBar.style.top = $('.top').offsetHeight + 'px';
@@ -685,6 +704,7 @@
     dt = p;
     dtSize = '';  // 옵션은 항상 구매자가 직접 선택
     dtColor = '';
+    s01One();
     // 대표 사진 아래 세부 사진 세로로 (상세를 열 때만 불러옴)
     const ph = photosOf(p);
     $('#dtMedia').innerHTML = (ph.length ? `<img src="${esc(ph[0])}" alt="${esc(p.name)}">` : `<div class="noimg">${esc(p.name)}</div>`) +
@@ -766,16 +786,34 @@
     $('#szDlg').showModal();
   }
   $('#szDlg').addEventListener('click', e => { if (e.target === e.currentTarget || e.target.closest('[data-szx]')) $('#szDlg').close(); });
+  // 12/29 shop01: 값이 1개뿐인 옵션(프리사이즈·단일 컬러) = 선택 없이 자동 적용, 글자로만 표시
+  function s01One() {
+    if (!S01) return;
+    if (hasSizes(dt) && dt.sizes.length === 1) dtSize = dt.sizes[0].size;
+    if (colorsOf(dt).length === 1) dtColor = colorsOf(dt)[0];
+  }
+  // 12/29 shop01: 상세 맨 아래 상품 정보 (컬러·사이즈·실측). 없는 정보는 표시 안 함
+  function s01Info(p) {
+    let box = $('#dtInfoTb');
+    if (!box) { $('#dtDetails').insertAdjacentHTML('afterend', '<section id="dtInfoTb" class="s01info"></section>'); box = $('#dtInfoTb'); }
+    const zs = dimsOf(p), ls = [...new Set(zs.flatMap(z => z.dim.map(d => d[0])))];
+    const rows = [colorsOf(p).length && ['컬러', colorsOf(p).map(colorTxt).join(', ')], hasSizes(p) && ['사이즈', p.sizes.map(z => z.size).join(', ')]].filter(Boolean);
+    box.hidden = !rows.length;
+    box.innerHTML = '<h3>상품 정보</h3><dl>' + rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>'
+      + (zs.length ? `<div class="tw"><table><caption>실측 사이즈 (단위 cm)</caption><tr><th scope="col">사이즈</th>${ls.map(l => `<th scope="col">${esc(l)}</th>`).join('')}</tr>${zs.map(z =>
+        `<tr><th scope="row">${esc(z.size)}</th>${ls.map(l => `<td>${esc((z.dim.find(d => d[0] === l) || [])[1] || '-')}</td>`).join('')}</tr>`).join('')}</table></div><p>측정 방법에 따라 1~2cm 오차가 있을 수 있습니다</p>` : '');
+  }
   function renderDetail() {
     const p = dt;
+    if (S01) s01Info(p);
     const same = hasSizes(p) && p.sizes.every(z => sizePrice(p, z.size) === minPrice(p));
     $('#dtPrice').textContent = dtSize ? won(sizePrice(p, dtSize)) : priceLabel(p);
     renderGbBox(p);
     $('#dtSizeSec').hidden = !hasSizes(p);
     const dz = dimsOf(p), dOn = dz.find(z => z.size === dtSize);
-    $('#dtDim').hidden = !dOn;
+    $('#dtDim').hidden = S01 || !dOn;
     $('#dtDim').textContent = dOn ? dOn.dim.map(d => d.join(' ')).join(' · ') + ' cm' : '';
-    $('#dtSizes').innerHTML = hasSizes(p) ? (dz.length ? '<button type="button" class="btn chip lbtn" data-szt><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>사이즈표</button>' : '') + p.sizes.map(z => `<button class="btn chip${z.size === dtSize ? ' on' : ''}" data-size="${esc(z.size)}"${noCombo(p, z.size, dtColor) ? ' disabled' : ''}>${esc(z.size)}${same ? '' : `<small>${won(sizePrice(p, z.size))}</small>`}</button>`).join('') : '';
+    $('#dtSizes').innerHTML = hasSizes(p) ? (dz.length && !S01 ? '<button type="button" class="btn chip lbtn" data-szt><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>사이즈표</button>' : '') + p.sizes.map(z => `<button class="btn chip${z.size === dtSize ? ' on' : ''}" data-size="${esc(z.size)}"${noCombo(p, z.size, dtColor) ? ' disabled' : ''}>${esc(z.size)}${same ? '' : `<small>${won(sizePrice(p, z.size))}</small>`}</button>`).join('') : '';
     $('#dtColorSec').hidden = !colorsOf(p).length;
     $('#dtColors').innerHTML = (GB_PAGE ? labelsOf(p).map((u, i, a) => `<button type="button" class="btn chip lbtn" data-lb="${i}" aria-label="컬러 번호 사진 크게 보기"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>컬러표${a.length > 1 ? i + 1 : ''}</button>`).join('') : '') + colorsOf(p).map(c => `<button class="btn chip${c === dtColor ? ' on' : ''}" data-color="${esc(c)}"${hasSizes(p) && p.sizes.every(z => noCombo(p, z.size, c)) ? ' disabled' : ''}>${esc(colorTxt(c))}</button>`).join('');
     const lb = GB_PAGE ? [] : labelsOf(p);  // 12/28 럭키픽 = 컬러 칸의 [컬러표] 버튼으로 확대
@@ -783,6 +821,10 @@
     if ($('#dtLabels').dataset.k !== lb.join('|')) {  // 같은 사진이면 다시 그리지 않음 (깜빡임 방지)
       $('#dtLabels').dataset.k = lb.join('|');
       $('#dtLabels').innerHTML = lb.map((u, i) => `<button type="button" data-lb="${i}" aria-label="컬러 번호 사진 크게 보기"><img src="${esc(u)}" alt="컬러 번호 사진 ${i + 1}"></button>`).join('');
+    }
+    if (S01) {
+      if (hasSizes(p) && p.sizes.length === 1) $('#dtSizes').innerHTML = `<span class="one">${esc(dtSize)}</span>`;
+      if (colorsOf(p).length === 1) $('#dtColors').innerHTML = `<span class="one">${esc(colorTxt(dtColor))}</span>`;
     }
     const sel = [hasSizes(p) ? dtSize || '사이즈 미선택' : '', colorsOf(p).length ? colorTxt(dtColor) || '컬러 미선택' : ''].filter(Boolean);
     $('#dtSel').hidden = !sel.length;
@@ -832,6 +874,7 @@
     if (dtSize && !(hasSizes(p) && p.sizes.some(z => z.size === dtSize))) dtSize = '';
     if (dtColor && !colorsOf(p).includes(dtColor)) dtColor = '';
     if (noCombo(p, dtSize, dtColor)) dtSize = '';
+    s01One();
     renderDetail();
   }
   detail.addEventListener('click', e => {

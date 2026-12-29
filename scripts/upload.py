@@ -1,7 +1,7 @@
 """드라이브 업로드 폴더 사진 → 상품별 묶기 → WebP 변환 → R2 업로드 → 시트 업로드 탭.
 
 사이트별로 폴더·탭을 따로 씀 (SITES):
-  shop01: '업로드' 폴더 → '업로드' 탭 → products.json
+  shop01: '업로드' 폴더 → '업로드' 탭 → 주문 DB '공개 대기' (shop01 관리자에서 가격·탭 입력 후 공개, 2026-12-29)
   shop03·04·05: '업로드03'·'업로드04'·'업로드05' 폴더 → 같은 이름 탭 → 각 Firebase(Firestore) 상품으로 등록
 묶기: 사진 파일 이름 = 저장 시각(1000분의 1초). 앞 사진과 GAP_MS 이상 벌어지면 다음 상품.
 공개: '분류'를 고른 줄만 사이트에 반영. 분류를 지우면 사이트에서 내림.
@@ -11,9 +11,11 @@
 처리한 사진은 '파일' 열에 기록 (Apps Script가 '완료' 폴더로 옮김).
 """
 import io
+import json
 import os
 import re
 import threading
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
@@ -77,6 +79,10 @@ def is_fb(site):
     return 'project' in site
 
 
+def has_synced(site):
+    return is_fb(site) or site['name'] == 'shop01'
+
+
 def tab_props(sheets, sid):
     return {s['properties']['title']: s['properties'] for s in
             sheets.spreadsheets().get(spreadsheetId=sid).execute()['sheets']}
@@ -100,7 +106,7 @@ def ensure_cat_tab(sheets, sid, site, tabs):
 
 def ensure_tab(sheets, sid, site):
     tabs = tab_props(sheets, sid)
-    header_want = HEADER + ([SYNCED] if is_fb(site) else [])
+    header_want = HEADER + ([SYNCED] if has_synced(site) else [])
     cat_range = ensure_cat_tab(sheets, sid, site, tabs) if is_fb(site) else None
     tab = site['tab']
     if tab in tabs:
@@ -508,12 +514,64 @@ def publish_fb(sheets, r2, sid, base, site, fs, daily):
     print(f'{site["tab"]} 탭: 공개 {shown} / 분류 대기 {waiting}')
 
 
+def s01_call(items):
+    """shop01 상품을 주문 DB에 '공개 대기'로 등록 (supabase/s01_drive_1229.sql의 s01_drive).
+
+    같은 상품번호는 한 번만 등록됨. 돌려받는 값 = 관리자에서 삭제한 지 7일 지난 상품번호.
+    주소·공개 키는 config.js, 등록 전용 키는 GitHub Secrets의 S01_KEY.
+    """
+    with open('config.js', encoding='utf-8') as f:
+        cfg = f.read()
+    url = re.search(r"SUPABASE_URL:\s*'([^']+)'", cfg).group(1)
+    anon = re.search(r"SUPABASE_ANON_KEY:\s*'([^']+)'", cfg).group(1)
+    req = urllib.request.Request(
+        url + '/rest/v1/rpc/s01_drive', method='POST',
+        data=json.dumps({'p_key': os.environ['S01_KEY'].strip(), 'p_items': items}).encode(),
+        headers={'Content-Type': 'application/json', 'apikey': anon, 'Authorization': 'Bearer ' + anon})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return set(json.load(r)['gone'])
+
+
+def push_shop01(sheets, r2, sid, base, site):
+    """업로드 탭에서 아직 안 보낸 상품 → 공개 대기 등록. 관리자에서 삭제한 상품은 7일 뒤 R2 사진 삭제. 반환 = 실패 수"""
+    header, rows, get = read_tab(sheets, sid, site)
+    live = [(n, r) for n, r in rows if '삭제됨' not in get(r, '상태')]
+    new = [(n, r) for n, r in live if not get(r, SYNCED) and get(r, '사진수')]
+    if not os.environ.get('S01_KEY', '').strip():
+        if new:
+            print(f'shop01 공개 대기 등록 못 함 {len(new)}개: GitHub Secrets에 S01_KEY 없음')
+        return len(new)
+    items = []
+    for _, r in new:
+        pid = get(r, ID_HEADER)
+        v = int(float(get(r, '버전') or 0))
+        photos = min(int(float(get(r, '사진수'))), 41)   # 대표 1 + 세부 40 (DB 제한)
+        items.append({'pid': pid, 'thumb': photo_url(base, site, pid, 'thumb.webp', v),
+                      'photos': [photo_url(base, site, pid, f'{k}.webp', v) for k in range(1, photos + 1)]})
+    gone = s01_call(items)
+    updates = [{'range': cell(site, header, SYNCED, n), 'values': [['공개 대기 등록']]} for n, _ in new]
+    for n, r in live:
+        pid = get(r, ID_HEADER)
+        if pid in gone:
+            delete_r2(r2, site['prefix'] + pid)
+            updates.append({'range': cell(site, header, '상태', n), 'values': [['삭제됨']]})
+    if updates:
+        sheets.spreadsheets().values().batchUpdate(spreadsheetId=sid, body={
+            'valueInputOption': 'RAW', 'data': updates}).execute()
+    print(f'shop01 공개 대기 등록 {len(new)}개')
+    return 0
+
+
 def run(sheets, drive, r2, sid, data, used):
     shop01 = SITES[0]
     added, failed = process_new(sheets, drive, r2, sid, data['base'], used, shop01)
     apply_covers(sheets, r2, sid, data['base'], shop01)
-    drop_unsorted(sheets, r2, sid, shop01)
     publish(sheets, sid, data, shop01)
+    try:   # shop01 문제가 shop03·04·05를 막지 않게 (분류 없는 줄 7일 자동 삭제는 shop01에서 안 씀)
+        failed += push_shop01(sheets, r2, sid, data['base'], shop01)
+    except Exception as e:
+        print(f'shop01 공개 대기 등록 실패: {e}')
+        failed += 1
 
     daily = os.environ.get('GITHUB_EVENT_NAME') == 'schedule'
     fs = None

@@ -21,7 +21,8 @@
     const t = setTimeout(() => c.abort(), 8000);
     return fetch(url, { ...opt, signal: c.signal }).catch(e => { throw new Error(e.name === 'AbortError' ? '쇼핑몰 응답 지연' : e.message); }).finally(() => clearTimeout(t));
   };
-  const ADMIN_COLS = 'id,name,price,kind,stock,sizes,colors,image_url,thumb_url,detail_urls,ptype,end_at,shown_at,hidden,active,list_price,start_at,gb_no,label_urls,no_combo';  // 12/19 기존가·시작일·공구 묶음(수정 창 값 유지)
+  const ADMIN_COLS = 'id,name,price,kind,stock,sizes,colors,image_url,thumb_url,detail_urls,ptype,end_at,shown_at,hidden,active,list_price,start_at,gb_no,label_urls,no_combo';
+  const S01_COLS = ADMIN_COLS + ',s01_tab,s01_wait';  // 12/29 shop01 탭·공개 대기 (SQL 실행 후 사용)  // 12/19 기존가·시작일·공구 묶음(수정 창 값 유지)
 
   window.api = {
     normPhone,
@@ -162,11 +163,19 @@
     },
     // ─── 12/29 shop01 관리자 (shop01-admin.html). 상품 = 공구 묶음 4, 주문·입금은 공구와 공유 ───
     async s01Products() {
-      return unwrap(await sb.from('products').select(ADMIN_COLS).eq('active', true).eq('ptype', '공구').eq('gb_no', 4).order('shown_at', { ascending: false }).limit(1000));
+      return unwrap(await sb.from('products').select(S01_COLS).eq('active', true).eq('ptype', '공구').eq('gb_no', 4).order('shown_at', { ascending: false }).limit(1000));
     },
     // 종료일 2099년 = 계속 판매 + 시트의 '7일 지난 사진 자동 삭제' 대상에서 제외
     async s01Add(row) {
       unwrap(await sb.from('products').insert({ ...row, kind: '새상품', ptype: '공구', gb_no: 4, end_at: '2099-12-31T14:59:00Z' }));
+    },
+    // 구매자 탭 [{id, name}] = settings.show_tabs.s01_tabs. 저장 직전 최신 값을 다시 읽어 다른 설정은 그대로 유지
+    async s01Tabs() {
+      return (unwrap(await sb.from('settings').select('show_tabs').eq('id', 1).single()).show_tabs || {}).s01_tabs || [];
+    },
+    async s01SaveTabs(tabs) {
+      const cur = unwrap(await sb.from('settings').select('show_tabs').eq('id', 1).single()).show_tabs || {};
+      await this.setShowTabs({ ...cur, s01_tabs: tabs });
     },
     async s01Orders() {
       return unwrap(await sb.from('orders').select('*').like('product_name', '[shop01]%').order('id', { ascending: false }).limit(200));
