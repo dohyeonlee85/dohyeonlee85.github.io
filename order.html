@@ -69,7 +69,7 @@ li.x strong { flex: none; font-weight: 600; }
   </section>
 </main>
 <div class="cs"><a class="btn" id="cs" target="_blank" rel="noopener">카카오톡 문의하기</a></div>
-<script src="config.js?v=261229c"></script>
+<script src="config.js?v=261229e"></script>
 <script>
 (function () {
   const C = window.APP_CONFIG, $ = s => document.querySelector(s);
@@ -78,7 +78,7 @@ li.x strong { flex: none; font-weight: 600; }
   $('#cs').href = C.CS_URL;
   $('#back').onclick = () => {
     if (!$('#res').hidden) return form();
-    if (document.referrer.startsWith(location.origin) && history.length > 1) history.back(); else location.href = location.host === C.S01_HOST ? '/' : /[?&]s=shop01/.test(location.search) ? 'https://' + C.S01_HOST + '/' : location.host === C.GB_HOST ? '/' : '/groupbuy';
+    if (document.referrer.startsWith(location.origin) && history.length > 1) history.back(); else location.href = location.host === C.S01_HOST ? '/' : /[?&]s=shop01/.test(location.search) ? '/shop01' : location.host === C.GB_HOST ? '/' : '/groupbuy';
   };
   try { const t = JSON.parse(localStorage.getItem('track')); if (t) { $('#n').value = t.n || ''; $('#p').value = t.p || ''; } } catch (e) { /* 저장 불가 환경 */ }
   function form() { $('#res').hidden = true; $('#f').hidden = false; }

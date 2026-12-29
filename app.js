@@ -24,7 +24,7 @@
   // 12/28 공구 전용 주소(config GB_HOST): 어떤 주소로 열어도 공구, 첫 화면(/) = 공구1·2·3을 카테고리로 모아 한 페이지 (/groupbuy2·3 = 같은 페이지의 그 카테고리 위치)
   const GB_SITE = !!C.GB_HOST && location.hostname.split('.').slice(0, -2).some(x => x === C.GB_HOST.split('.')[0] || x.startsWith(C.GB_HOST.split('.')[0] + '-'));
   const GB_PAGE = (() => {
-    if (C.S01_HOST && location.hostname === C.S01_HOST) return 4;  // 12/29 shop01 전용 주소(GitHub Pages)
+    if (C.S01_HOST && location.hostname === C.S01_HOST) return 4;  // 12/29 shop01 주소 = 첫 화면이 shop01
     const s = location.pathname.replace(/^\/|\/$/g, '') || new URLSearchParams(location.search).get('t') || '';
     if (s === 'shop01') return 4;  // 12/29 shop01 = 묶음 4 (공구와 같은 구조, 상품·장바구니만 따로)
     const m = s.match(/^groupbuy([23])?$/);
@@ -288,7 +288,7 @@
     $('#dtAdd').innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2.2l2.3 11h10.2l2-7.5H6.2"/><circle cx="9" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/></svg><small>담기</small>';
   }
   if (S01) {
-    document.querySelectorAll('a[href="/order"]').forEach(a => { a.href = 'order.html?s=shop01'; });  // 주문조회 뒤로가기 = shop01
+    document.querySelectorAll('a[href="/order"]').forEach(a => { a.href = '/order?s=shop01'; });  // 주문조회 뒤로가기 = shop01
     $('#reviewGb').textContent = '배송: 입금일로부터 3~4주 소요';
   }  // 12/28 럭키픽 화면 디자인(style.css body.lp)
   const ptab = GB_PAGE ? '공구' : '라이브';  // 12/19 페이지 = 탭 1개 고정 (얼리버드·이벤트 탭 숨김, 코드 유지)

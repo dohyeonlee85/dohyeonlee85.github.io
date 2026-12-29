@@ -7,7 +7,7 @@ window.APP_CONFIG = {
   // 12/28 공구 전용 주소. 이 주소로 열면 첫 화면 = 공구. 다른 이름으로 개설했으면 여기만 수정 (관리자 [링크 복사]도 이 주소)
   GB_NAME: 'Lucky Pick',
   GB_HOST: 'lucky-pick-658.pages.dev',
-  S01_HOST: 'dohyeonlee85.github.io',  // 12/29 shop01 구매자 주소 (GitHub Pages)
+  S01_HOST: 'lok777.pages.dev',  // 12/29 shop01 구매자 주소 (최초 주소 그대로)
   // 쇼핑몰 홍보: 관리자 화면에 상품 주소를 붙여넣으면 사이트 종류 자동 구분 (사이트별 등록 불필요)
   //  ○○.web.app / ○○.firebaseapp.com = Firebase 쇼핑몰 → 상품 첫 사진, 쇼핑몰 OFF면 그 사이트 상품만 숨김
   //  그 외 주소 = 상품 목록 파일(products.json) 쇼핑몰 → {사진주소}/{상품번호}/thumb.webp, 목록에서 지우면 숨김
