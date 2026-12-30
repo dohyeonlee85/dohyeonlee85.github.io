@@ -268,10 +268,10 @@
     async savePromo(promo) {
       unwrap(await sb.from('settings').update({ promo }).eq('id', 1));
     },
-    // 12/28 럭키픽 탭: 오늘 공구 주문·입금대기 건수 (상품 줄 기준, 입금대기 = 최근 30일)
+    // 오늘 전체 주문·입금대기 건수 (상품 줄 기준, 입금대기 = 최근 30일). 12/30 공구만 → 전체 주문
     async gbStats() {
       const day = new Date(Math.floor((Date.now() + 9 * 36e5) / 864e5) * 864e5 - 9 * 36e5).toISOString();  // 한국 0시
-      const q = since => sb.from('orders').select('id', { count: 'exact', head: true }).like('order_no', '%-G%').not('product_name', 'like', '[shop01]%').gte('created_at', since);
+      const q = since => sb.from('orders').select('id', { count: 'exact', head: true }).gte('created_at', since);
       const [a, b] = await Promise.all([q(day).not('deposit_status', 'like', '%취소%'), q(new Date(Date.now() - 30 * 864e5).toISOString()).eq('deposit_status', '입금대기')]);
       if (a.error || b.error) throw new Error((a.error || b.error).message);
       return { today: a.count || 0, wait: b.count || 0 };

@@ -13,7 +13,7 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <link rel="preconnect" href="https://whoxllbbtghrgtdrlysl.supabase.co" crossorigin>
-<script src="config.js?v=261229e"></script>
+<script src="config.js?v=261230b"></script>
 <script>
 // 화면 파일을 받는 동안 상품 목록 미리 요청
 (function (C) {
@@ -22,7 +22,7 @@
 })(window.APP_CONFIG);
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="style.css?v=261229f">
+<link rel="stylesheet" href="style.css?v=261230b">
 <!-- 12/16 상품 사진 저장 방지: 우클릭·드래그·길게 누르기 (사진만, 글자 복사는 그대로) -->
 <style>img{-webkit-touch-callout:none;-webkit-user-drag:none;-webkit-user-select:none;user-select:none}</style>
 <script>['contextmenu','dragstart'].forEach(t=>document.addEventListener(t,e=>{if(e.target.closest&&e.target.closest('img'))e.preventDefault()}));</script>
@@ -34,14 +34,13 @@
   <img id="liveImg" class="live-img" data-src="badges/live.webp" alt="라이브 진행 중" width="40" height="40" decoding="async" hidden>
   <a class="tracklink" id="trackLink" href="/order" hidden><span>주문조회</span></a><!-- 12/28 공구 -->
 </header>
+<nav id="ptabs" class="ptabs" aria-label="판매 구분" hidden></nav><!-- 12/30 라이브·바로배송·공구 -->
 <nav id="gbCats" class="gcats" aria-label="카테고리" hidden></nav><!-- 12/28 공구 카테고리 (관리자가 적은 이름) -->
 
 <div id="sortBar" class="sortbar" role="group" aria-label="정렬" hidden><button type="button" data-sort="new" class="on">최신순</button><button type="button" data-sort="low">최저가순</button><button type="button" data-sort="high">최고가순</button></div><!-- 12/29 shop01 -->
-<div id="gbBar" class="gbbar" hidden><p id="gbBarTxt"></p><div class="gbtrack"><i id="gbBarFill"></i></div></div><!-- 12/21 공구 목표 개수 진행 막대 -->
 <main>
   <p class="hint" id="hint" hidden><img class="ic" src="img/open.webp" alt="" loading="lazy"><span id="hintTxt">방송에서 소개된 상품이 실시간으로 올라옵니다. 원하는 상품 주문서를 보내 주세요.</span></p>
   <button class="btn reqbtn" id="reqOpen" hidden>찾는 상품이 없나요? <b>직접 요청하기</b></button>
-  <div class="tabs" id="ptabs" hidden></div>
   <div id="closed" class="closed" hidden><img class="ic" src="img/closed.webp" alt="" loading="lazy"><span id="closedTxt">지금은 방송 상품 주문 접수 시간이 아닙니다.<br>찾는 상품은 위의 <b>직접 요청하기</b>로 주문해 주세요.</span></div>
   <div id="products" class="grid"></div>
   <p id="empty" class="empty" hidden>현재 판매 중인 상품이 없습니다.</p>
@@ -141,7 +140,7 @@
       <p class="note">실제 입금하실 분 이름으로 바꿔 주세요.</p>
     </div>
     <ul class="list" id="reviewList" style="margin-top:12px"></ul>
-    <p class="gbnote" id="reviewGb" hidden>공구 상품 배송: 입금일로부터 3~4주 소요</p>
+    <p class="gbnote" id="reviewGb" hidden>배송 방법이 달라 상품이 따로 도착합니다</p>
     <div class="total"><span id="reviewSumLbl">입금하실 금액</span><span id="reviewSum"></span></div>
     <label class="check match" id="matchBox" hidden><input type="checkbox" id="fMatch"> <b id="matchTxt"></b></label><!-- 12/27 공구 컬러 확인 -->
     <div class="agree">
@@ -161,7 +160,6 @@
   <!-- 6. 완료 -->
   <section class="step" id="s-done" hidden>
     <h3 id="doneTitle">주문서가 접수되었습니다</h3>
-    <p class="gbnote" id="doneGb" hidden></p><!-- 12/21 공구 예약접수·확정 안내 -->
     <p class="capnote" id="doneCap" hidden>배송 후 확인을 위해 이 화면을 캡처해 두세요.</p>
     <div id="doneInfo"></div>
     <div class="bank" id="doneBank">
@@ -170,7 +168,7 @@
       <div class="row"><span>입금액 <b id="doneSum"></b></span><button class="btn small" id="copySum">금액 복사</button></div>
       <div class="note" id="doneDep"></div>
     </div>
-    <p class="note" id="doneShip">입금 확인 후 순서대로 발송됩니다.</p>
+    <p class="note" id="doneShip"></p>
     <div class="promodone" id="promoDone" hidden><div class="pd-lb">쇼핑몰 신상품</div><div class="pd-g" id="promoDoneG"></div></div>
     <div class="donetrack" id="doneTrack" hidden><a class="btn primary" href="/order">내 주문조회</a><a class="btn" id="doneCs" href="#" target="_blank" rel="noopener">카카오톡 문의하기</a></div>
     <div class="actions">
@@ -190,7 +188,7 @@
     <button type="button" id="dtTop" class="totop" aria-label="사진 맨 위로"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
   </div>
   <!-- 12/19 옵션 하단 고정: 사진·설명 어디서든 바로 선택 -->
-  <div class="dt-pin" id="dtPin" hidden><b id="dtPinName"></b><strong id="dtPinPrice"></strong></div><!-- 12/28 공구: 상품명·가격 하단 고정 -->
+  <div class="dt-pin" id="dtPin" hidden><b id="dtPinName"></b><strong id="dtPinPrice"></strong><small id="dtShip" hidden></small></div><!-- 12/28 공구: 상품명·가격 하단 고정 -->
   <div class="dt-opts">
     <div class="dt-sec" id="dtSizeSec"><h3>사이즈</h3><div class="chips" id="dtSizes"></div><p class="dt-dim" id="dtDim" hidden></p></div>
     <div class="dt-sec" id="dtColorSec"><div class="lbls" id="dtLabels" hidden></div><h3>컬러</h3><div class="chips" id="dtColors"></div></div>
@@ -234,8 +232,8 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="api.js?v=261229f"></script>
-<script src="app.js?v=261229f"></script>
+<script src="api.js?v=261230b"></script>
+<script src="app.js?v=261230b"></script>
 <!-- 기존 shop01 방문 통계 (화면이 다 뜬 뒤 로드) -->
 <script>
 window.dataLayer = window.dataLayer || [];

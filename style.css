@@ -373,6 +373,7 @@ body.shop .actions .btn { padding: 13px 14px; border-radius: var(--radius); }
 
 /* 완료 화면 */
 body.shop .bank { border: 1px solid var(--line); }
+body.lp .bank { border: 0; background: var(--soft); }
 body.shop .bank .acc { font-size: calc(19px * var(--fs, 1)); font-variant-numeric: tabular-nums; }
 
 /* ===== 쇼핑몰 홍보 (2026-11-04) — 타이틀 사진만, 누르면 쇼핑몰 새 창 ===== */
@@ -1000,7 +1001,6 @@ body.shop .gbl:not(.one) .card .gbody .price { font-size: 17px; }
 .donetrack .btn { text-align: center; text-decoration: none; padding: 13px 14px; }
 @media (min-width: 640px) { body.shop .grid.gbl:not(.one) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 #detail.gb .t1row { display: none; }
-.donetrack:not([hidden]) ~ .actions .btn.primary { background: #fff; border-color: #d1cfce; color: var(--text); }
 
 /* ===== 12/28 공구 카테고리 줄·제목 (구매자) / 럭키픽 탭 (관리자) ===== */
 .gcats { position: sticky; top: 56px; z-index: 5; display: flex; gap: 22px; padding: 0 16px; background: var(--card); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
@@ -1065,7 +1065,7 @@ body.lp .cartbar .btn { min-height: 44px; padding: 0 20px; }
 /* 버튼 */
 body.lp .btn.primary { border: 1px solid var(--lpk); border-radius: 12px; background: var(--lpk); color: #fff; }
 body.lp .btn.primary.ask { background: #fff; color: var(--lpk); }
-body.lp .dt-bar .btn, body.lp .actions .btn, body.lp .donetrack .btn { border-radius: 12px; }
+body.lp .dt-bar .btn, body.lp .actions .btn, body.lp .donetrack .btn { border-radius: 8px; }
 body.lp .dt-bar .btn:not(.primary), body.lp .actions .btn:not(.primary), body.lp .donetrack .btn:not(.primary) { border-color: var(--lpg); }
 body.lp .chip { border-color: #B8B8C0; }
 body.lp .chip.on { border-color: var(--lpk); background: var(--lpk); color: #fff; font-weight: 700; box-shadow: none; }
@@ -1084,7 +1084,8 @@ body.lp #detail.gb .dt-opts #dtColorSec { flex-wrap: nowrap; }
 body.lp .dt-opts .dt-sec h3 { width: 42px; line-height: 40px; }
 body.lp .dt-opts .chips { flex-wrap: wrap; gap: 6px; padding: 0; overflow: visible; }
 body.lp .dt-opts .chip { flex: 0 1 auto; min-width: 44px; max-width: 100%; height: auto; min-height: 40px; padding: 4px 10px; justify-content: center; white-space: normal; overflow-wrap: anywhere; }
-body.lp .dt-opts .lbtn, body.lp .dt-opts .dt-sec.need .lbtn { border-color: var(--lpg); color: var(--muted); font-size: 13px; }
+body.lp .dt-opts .lbtn { flex: none; min-width: 44px; min-height: 44px; margin-left: auto; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+body.lp .dt-opts .lbtn + .lbtn { margin-left: 0; }
 body.lp .dt-bar { padding: 0 12px calc(8px + env(safe-area-inset-bottom)); border-top: 0; }
 body.lp .dt-pin:has(+ .dt-opts:not(:has(.dt-sec:not([hidden])))) { padding-bottom: 8px; }
 body.lp .dt-bar .btn { min-height: 44px; padding: 0 10px; }
@@ -1131,8 +1132,8 @@ body.lp .dt-opts .dt-dim { flex: 0 0 100%; margin: 4px 0 0; padding-left: 48px; 
 #szBody tr.on th, #szBody tr.on td { background: #3A3A40; color: #fff; font-weight: 700; }
 #szDlg p { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
 
-/* ===== 12/29 럭키픽·shop01 디자인 통일 (body.lp): 흰색·회색·진회색, 청록 = 선·점만. 채운 버튼 없음 ===== */
-body.lp { --lpk: #3A3A42; --lpg: #D5D5DB; --accent: #3A3A42; --accent-text: #3A3A42; --muted: #6B6B75; --tl: #00CFCF; --soft: #F5F5F7; --side: max(8px, calc((100% - 960px) / 2)); background: #fff; }
+/* ===== 12/29 럭키픽·shop01 디자인 통일 (body.lp): 흰색·회색·진회색, 청록 = 다음 단계 버튼·선·점 (12/30: 진회색 = 고른 것, 청록 = 누를 것) ===== */
+body.lp { --lpk: #3A3A42; --lpg: #D5D5DB; --accent: #3A3A42; --accent-text: #3A3A42; --muted: #6B6B75; --tl: #00CFCF; --soft: #F5F5F7; --danger: #D43F33; --side: max(8px, calc((100% - 960px) / 2)); background: #fff; }
 body.lp .top { background: var(--soft); }
 body.lp .top h1 { color: var(--lpk); font-weight: 700; }
 body.lp .hd-icons i { mix-blend-mode: multiply; }  /* 그림의 흰 바탕만 헤더 회색과 섞임, 선 색은 그대로 */
@@ -1160,14 +1161,14 @@ body.lp img.ld { opacity: 0; }
 body.lp .card.out .media img { opacity: .45; }
 body.lp .soldout, body.lp.shop .card .soldout { background: rgba(255, 255, 255, .35); color: var(--muted); font-size: 16px; font-weight: 500; letter-spacing: 0; }
 body.lp .soldout[hidden] { display: none; }
-/* 주문 버튼 = 흰 바탕 + 청록 테두리 */
-body.lp .btn.primary { border: 2px solid var(--tl); background: #fff; color: var(--lpk); font-weight: 700; }
-body.lp .btn.primary.ask { border: 1px solid var(--lpg); font-weight: 500; }
+/* 주문 버튼 = 청록 바탕 + 진회색 글자 (12/30) */
+body.lp .btn.primary { border: 1px solid var(--tl); border-radius: 8px; background: var(--tl); color: var(--lpk); font-weight: 700; }
+body.lp .btn.primary.ask, body.lp .donetrack .btn.primary { border: 1px solid var(--lpg); background: #fff; font-weight: 500; }
 body.lp .btn.primary:disabled, body.lp .btn.primary.wait { border: 1px solid var(--lpg); background: var(--soft); color: var(--muted); font-weight: 500; opacity: 1; }
 body.lp .btn:not(.primary) { border-color: var(--lpg); font-weight: 400; }
 body.lp .chip { border-color: var(--lpg); background: #fff; color: var(--lpk); }
-body.lp .chip.on { border-color: var(--tl); background: var(--soft); color: var(--lpk); font-weight: 700; }
-body.lp .chip.on small { color: var(--muted); }
+body.lp .chip.on { border-color: var(--lpk); background: var(--lpk); color: #fff; font-weight: 700; }
+body.lp .chip.on small { color: #fff; }
 body.lp #szBody tr.on th, body.lp #szBody tr.on td { background: var(--soft); color: var(--lpk); }
 body.lp .cartbar span { font-weight: 400; color: var(--lpk); }
 body.lp .cartbar #cartCount { font-weight: 400; }
@@ -1181,9 +1182,9 @@ body.lp .dt-pin strong { font-weight: 500; }
 body.lp .dt-opts .dt-sec { padding: 0 8px 8px; }
 body.lp .dt-opts .dt-sec h3 { font-weight: 400; color: var(--muted); }
 body.lp .dt-bar { padding: 0 8px calc(8px + env(safe-area-inset-bottom)); }
-body.lp .dt-bar #dtAdd:not([hidden]) { flex: 0 0 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 48px; padding: 0; color: var(--lpk); }
-body.lp .dt-bar #dtAdd small { font-size: 11px; line-height: 1.1; }
-body.lp .dt-bar #dtOrder { flex: 1; min-height: 48px; font-size: 16px; }
+body.lp .dt-bar #dtAdd:not([hidden]) { flex: 0 0 52px; display: flex; align-items: center; justify-content: center; height: 52px; padding: 0; color: var(--lpk); }
+body.lp .dt-bar #dtOrder { flex: 1; min-height: 52px; font-size: 16px; }
+body.lp .dt-bar #dtOrder.wait { font-size: 15px; }
 body.lp .zbtn { border: 1px solid var(--lpg); background: rgba(255, 255, 255, .75); }
 body.lp .zbtn svg { stroke: var(--muted); }
 body.lp .gdots { background: rgba(255, 255, 255, .75); }
@@ -1266,7 +1267,6 @@ body.s01 .dt-opts .dt-sec h3 { font-size: 13px; }
 body.s01 .dt-opts .chip.on { border-color: #3A3A42; background: #3A3A42; }
 body.s01 .dt-pin b { font-size: 14px; color: #3A3A42; }
 body.s01 .dt-pin strong { font-size: 18px; font-weight: 700; }
-body.s01 .dt-bar #dtAdd small { font-size: 12px; }
 body.s01 .s01info h3 { font-size: 16px; }
 body.s01 .step h3 { font-size: 18px; }
 body.s01 .step .actions .btn, body.s01 .donetrack .btn, body.s01 .cartbar .btn, body.s01 .total, body.s01 .total span, body.s01 .ci .pr { font-size: 16px; }
@@ -1275,6 +1275,54 @@ body.s01 .ci .qty button { font-size: 16px; }
 body.s01 .bank .acc { font-size: 18px; }
 body.s01 .gbnote { background: #F5F5F7; font-weight: 400; }
 body.s01 .step .btn.small { min-height: 40px; }
-body.s01 .zbtn { width: 40px; height: 40px; }
 body.s01 .big .bo strong { font-size: 20px; font-weight: 700; }
 body.s01 .big .bo span { font-size: 16px; }
+
+/* ===== 12/30 라이브·바로배송·공구 화면 통일: 목록·상세 여백 최소·라운드 0 = 상품 사진만, 버튼·옵션 8px (주문서 창은 기존 모양 유지) ===== */
+.ptabs:not([hidden]) { position: sticky; top: 48px; z-index: 5; display: flex; padding: 0 max(0px, calc((100% - 960px) / 2)); background: var(--soft); border-bottom: 1px solid var(--line); }
+.ptabs button { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 15px; cursor: pointer; }
+.ptabs button.on { border-bottom-color: var(--tl); color: var(--lpk); font-weight: 700; }
+body.lp main { max-width: 960px; padding: 0 0 16px; }
+body.lp .live-img { flex: none; }
+body.lp .hint { margin: 0; padding: 6px 8px; font-size: 13px; }
+body.lp .hint .ic { width: 28px; height: 28px; }
+body.lp .reqbtn { min-height: 44px; margin: 0; padding: 0 8px; background: #fff; color: var(--muted); font-size: 13px; }
+body.lp .reqbtn b { color: var(--lpk); }
+body.lp .closed { border: 0; border-radius: 0; }
+/* 목록 */
+body.lp.shop .grid.gbl, body.lp.shop .grid.gbl.one { gap: 2px; }
+body.lp.shop .card, body.lp .card .media, body.lp.shop .card .media img, body.lp.shop .card .media .noimg, body.lp.shop .card .soldout { border-radius: 0; }
+body.lp.shop .card .media img, body.lp.shop .card .media .noimg { aspect-ratio: 1; object-fit: cover; }
+body.lp .gbl .gbody { align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; }
+body.lp .gbl .gbody h2 { display: block; font-size: 12px; line-height: 20px; white-space: nowrap; text-overflow: ellipsis; }
+body.lp.shop .grid.gbl .card .gbody .price { font-size: 13px; font-weight: 700; }
+body.lp .gbl .gcat, body.lp .gbl.one .gcat { margin: 10px 0 4px; padding: 0 8px; }
+body.lp .promobar .pb-i { border-radius: 0; }
+body.lp.has-promo main { padding-bottom: calc(170px + var(--badge-h)); }
+body.lp.has-promo #toTop { bottom: calc(180px + var(--badge-h) + env(safe-area-inset-bottom)); }
+/* 상세 */
+body.lp #detail { border-radius: 0; }
+body.lp #detail .dt-scroll img { border-radius: 0; }
+body.lp .list img, body.lp .list .thumb, body.lp .lbls img { border-radius: 0; }
+body.lp #detail .btn, body.lp #detail .chip { min-height: 44px; }
+body.lp #detail .dt-bar .btn { min-height: 52px; }
+/* 확대·맨 위로 = 36px 반투명 원형, 누르는 영역 44px */
+body.lp .zbtn, body.lp .totop { width: 36px; height: 36px; border: 1px solid var(--lpg); border-radius: 50%; background: rgba(255, 255, 255, .75); }
+body.lp .zbtn { top: auto; bottom: 10px; }
+body.lp .zbtn svg { width: 18px; height: 18px; stroke: var(--lpk); }
+.zbtn::after, .totop::after { content: ""; position: absolute; inset: -5px; }
+body.lp .dt-opts .dt-sec h3, body.s01 .dt-opts .one { line-height: 44px; }
+body.lp .dt-opts .chip { min-height: 44px; }
+body.lp #detail.gb .dt-details img, body.lp #detail.gb .dt-details img + img { margin-top: 8px; }
+body.lp .dt-pin { flex-wrap: wrap; row-gap: 0; }
+body.lp .dt-pin b { flex: 1 1 0; }
+.dt-pin small { flex: 0 0 100%; color: #6B6B75; font-size: 13px; text-align: right; }
+@media (min-width: 1024px) { body.lp .dt-scroll { padding-top: 0; } }
+/* 장바구니: 접수 OFF인 라이브 상품 · 주문 확인: 배송 방법별 묶음 */
+.ci.shut .thumb, .ci.shut .nm, .ci.shut .pr, .ci.shut .ckb { opacity: .45; }
+.ci .op button { min-height: 32px; margin-left: 4px; padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.list li.shipg { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 12px 0 6px; border-bottom: 1px solid var(--lpk, #3A3A42); font-size: 14px; }
+.shipg small { display: inline-block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.shipg span { flex: none; font-size: 14px; color: var(--muted); }
+body.lp .dt-pin { padding-bottom: 8px; }
+body.lp .dt-opts { padding-top: 0; }

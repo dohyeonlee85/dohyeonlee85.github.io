@@ -12,12 +12,13 @@
   };
 
   const MAX_QTY = 10;  // 새상품 1인 최대 수량
-  let products = [];  // 이 페이지 상품
-  let allProducts = [];  // 12/19 서버가 준 전체 (라이브 옆 공구 탭 판정용)
+  let products = [];  // 지금 보는 탭의 상품
+  let site = [];  // 12/30 이 주소에서 주문할 수 있는 상품 전체 (장바구니·주문 기준, 탭과 무관)
+  let liveOff = [];  // 12/30 접수 OFF일 때의 라이브 상품 (담아 둔 상품 '접수 시간 아님' 표시용)
+  let allProducts = [];  // 서버가 준 전체
   let skew = 0;  // 12/19 서버 시각 - 휴대폰 시각
   let accepting = true;
   let showTabs = null;  // 관리자 노출 토글 (값 없으면 전부 노출)
-  let gbGroups = [];  // 12/21 목표 있는 공구 묶음 [{gb_no, target, count, confirmed}]
   let notice = { text: '', ver: null };  // 주문 안내 (관리자 화면에서 수정)
   // 12/19 공구1·2·3 = 각각 단독 페이지 (/groupbuy·/groupbuy2·/groupbuy3, 탭 줄 없음). 0 = 라이브 페이지
   // 예전 주소 ?t=공구·?t=groupbuy·이벤트·얼리버드 = 공구1
@@ -32,10 +33,17 @@
     return ['공구', '이벤트', '얼리버드', 'event', 'earlybird'].includes(s) || GB_SITE ? 1 : 0;
   })();
   const S01 = GB_PAGE === 4;
-  const CART_KEY = S01 ? 'cart_s01' : GB_PAGE ? 'cart_gb' : 'cart_v3';  // 12/28 공구1·2·3 장바구니 합침 (라이브와는 따로)
-  if (GB_PAGE && !S01 && !store.get(CART_KEY, null)) store.set(CART_KEY, Object.assign({}, ...[1, 2, 3].map(n => store.get('cart_gb' + n, {}))));  // 예전 공구별 장바구니 이어받기
+  // 12/30 화면·주문 방식 통일: 라이브 주문 주소 = [라이브][바로배송][공구] 탭 + 장바구니 하나. 공구 전용 주소·shop01 = 탭 없음, 장바구니 따로
+  const TABBED = !GB_SITE && !S01;
+  const TABS = ['라이브', '전시', '공구'];
+  const TAB_NAME = { 라이브: '라이브', 전시: '바로배송', 공구: '공구' };
+  const TAB_PATH = { 라이브: '/live', 전시: '/2days', 공구: '/groupbuy' };
+  let tab = !TABBED || GB_PAGE ? '공구' : /^\/2days\/?$/.test(location.pathname) || new URLSearchParams(location.search).get('t') === '2days' ? '전시' : '라이브';
+  const CART_KEY = S01 ? 'cart_s01' : TABBED ? 'cart_all' : 'cart_gb';
+  if (TABBED && !store.get(CART_KEY, null)) store.set(CART_KEY, Object.assign({}, ...['cart_v3', 'cart_gb1', 'cart_gb2', 'cart_gb3', 'cart_gb'].map(k => store.get(k, {}))));  // 예전 라이브·공구 장바구니 이어받기
+  if (GB_SITE && !store.get(CART_KEY, null)) store.set(CART_KEY, Object.assign({}, ...[1, 2, 3].map(n => store.get('cart_gb' + n, {}))));  // 예전 공구별 장바구니 이어받기
   let cart = store.get(CART_KEY, {});   // 목록 상품 {"id" 또는 "id|사이즈|컬러": 수량}
-  let reqs = GB_PAGE ? [] : store.get('reqs', []).filter(r => r.price != null);  // 직접 요청 = 라이브만   // 요청상품 {key, name, price}
+  let reqs = !TABBED ? [] : store.get('reqs', []).filter(r => r.price != null);  // 직접 요청 = 라이브만   // 요청상품 {key, name, price}
   let promo = [];        // 쇼핑몰 홍보 [{pid, src, id, url, img}]
   const siteState = {};  // 사이트별 확인 결과: false = 쇼핑몰 OFF, Map = 목록 파일의 상품번호→사진 버전 (확인 전·실패 = 표시)
   let bizStart = null;  // 오늘 판매일 시작 (실시간 변경분 노출 판정)
@@ -59,7 +67,7 @@
 
   // ─── 장바구니 (목록 상품 + 요청상품) ───
   const soldOut = p => p.stock === 0;
-  const maxQty = p => (p.kind === '샘플' ? 1 : MAX_QTY);
+  const maxQty = p => (p.kind === '샘플' ? 1 : Math.min(MAX_QTY, p.stock ?? MAX_QTY));  // 12/30 남은 수량까지만
   const hasSizes = p => Array.isArray(p.sizes) && p.sizes.length > 0;
   const sizePrice = (p, size) => {
     const z = hasSizes(p) && p.sizes.find(x => x.size === size);
@@ -69,15 +77,15 @@
   // 가격 문의: 얼리버드·이벤트·전시 중 가격 0원(미입력) 상품 → 장바구니·주문 대신 카톡 문의
   const askPrice = p => p.ptype !== '라이브' && !(hasSizes(p) ? Math.max(...p.sizes.map(z => sizePrice(p, z.size))) : p.price);
   const priceLabel = p => askPrice(p) ? (S01 ? '' : '가격 문의') : won(minPrice(p)) + (hasSizes(p) && p.sizes.some(z => sizePrice(p, z.size) !== minPrice(p)) ? '~' : '');
-  // 12/29 shop01: 상품명 없이 올리면 DB가 '새상품 #번호' 자동 부여(주문 구분용) → 목록·상세에서는 공란
-  const showName = p => (S01 && /^새상품 #\d+$/.test(p.name) ? '' : p.name);
+  // 상품명 없이 올리면 DB가 '새상품 #번호' 자동 부여(주문 구분용) → 목록·상세에서는 공란 (12/30 모든 탭)
+  const showName = p => (/^(새상품|샘플) #\d+$/.test(p.name) ? '' : p.name);
   const colorsOf = p => (Array.isArray(p.colors) ? p.colors : []);
   const photosOf = p => [p.image_url, ...(Array.isArray(p.detail_urls) ? p.detail_urls : [])].filter(Boolean);  // 대표 + 세부
   const thumbOf = p => p.thumb_url || p.image_url;  // 목록·장바구니는 작은 사진
-  // 12/27 컬러 번호: 숫자만 적은 컬러 = "2번", 크게 표시할 때 "2번 컬러" (색 이름이면 그대로)
+  // 12/30 컬러 번호: 옵션 칸 = "2" 그대로, 그 외(장바구니·주문 확인·포장카드) = "컬러 2" (색 이름이면 그대로)
   const isNum = c => /^\d+$/.test(c || '');
-  const colorTxt = c => (isNum(c) ? c + '번' : c || '');
-  const colorBig = c => (isNum(c) ? c + '번 컬러' : c || '');
+  const colorTxt = c => c || '';
+  const colorBig = c => (isNum(c) ? '컬러 ' + c : c || '');
   const labelsOf = p => (ptypeOf(p) === '공구' && colorsOf(p).length && Array.isArray(p.label_urls) ? p.label_urls : []);  // 라벨 사진(번호 적은 사진)
   const noCombo = (p, size, color) => !!(size && color && Array.isArray(p.no_combo) && p.no_combo.includes(size + '|' + color));  // 없는 조합
   const optText = (size, color) => { const o = [size, color].filter(Boolean); return o.length ? ` (${o.join('/')})` : ''; };  // 주문 시트 제품명과 같은 형식
@@ -91,26 +99,27 @@
   const items = () => [
     ...Object.keys(cart).map(k => {
       const { id, size, color } = parseKey(k);
-      const p = products.find(x => x.id === id);
+      const p = cartProduct(id);
       if (!p || askPrice(p)) return null;  // 가격 문의 상품은 주문 불가
       return {
-        key: k, id, size, color, img: thumbOf(p),
-        name: p.name + optText(size, colorTxt(color)),
+        key: k, id, size, color, img: thumbOf(p), quick: ptypeOf(p) === '전시', gb: ptypeOf(p) === '공구', closed: !site.includes(p),  // closed = 접수 OFF인 라이브 상품
+        name: p.name + optText(size, colorBig(color)),
         base: p.name, raw: p.name + optText(size, color), labels: labelsOf(p),  // raw = 서버 주문 상품명과 같은 형식 (완료 화면 대조)
         price: sizePrice(p, size),
         qty: cart[k],
         max: maxQty(p) - (productQty(id) - cart[k]),  // 새상품은 사이즈 합계 10개
       };
     }).filter(Boolean),
-    ...reqs.map(r => ({ key: r.key, name: r.name, price: r.price, qty: 1, max: 1, req: true })),
+    ...reqs.map(r => ({ key: r.key, id: 'req' + r.key, name: r.name, base: '[요청] ' + r.name, price: r.price, qty: 1, max: 1, req: true })),
   ];
+  const cartProduct = id => site.find(x => x.id === id) || liveOff.find(x => x.id === id);
+  const openItems = () => items().filter(p => !p.closed);  // 지금 주문할 수 있는 상품
   // 12/29 장바구니 체크: 처음에는 전부 체크, 해제한 상품은 주문에서 빠지고 장바구니에 남음
   const off = new Set();
-  const picked = () => items().filter(p => !off.has(String(p.key)));
+  const picked = () => openItems().filter(p => !off.has(String(p.key)));
   const sum = list => list.reduce((s, p) => s + p.price * p.qty, 0);
   const count = list => list.reduce((s, p) => s + p.qty, 0);
-  const saveCart = () => { store.set(CART_KEY, cart); if (!GB_PAGE) store.set('reqs', reqs); };
-  const itemName = p => (p.req ? '<span class="tag">요청</span>' : '') + esc(p.name);
+  const saveCart = () => { store.set(CART_KEY, cart); if (TABBED) store.set('reqs', reqs); };
 
   // ─── 상품 목록 ───
   async function refresh() {
@@ -124,7 +133,6 @@
     if (S01) store.set('s01_state', { t: Date.now(), show_tabs: st.show_tabs, products: st.products });
     accepting = st.accepting;
     showTabs = st.show_tabs || null;
-    gbGroups = Array.isArray(st.gb_groups) ? st.gb_groups : [];
     bizStart = st.biz_start;
     if (st.now) skew = new Date(st.now).getTime() - Date.now();  // 12/19 서버 시각 기준 (휴대폰 시계 오차 무시)
     scheduleDayChange();
@@ -137,7 +145,8 @@
       sendReady();
     }
     allProducts = st.products;
-    products = allProducts.filter(inPage);
+    liveOff = TABBED && !accepting && Array.isArray(st.live_off) ? st.live_off : [];
+    split();
     promo = Array.isArray(st.promo) ? st.promo : [];
     checkShop(true);  // 새로 추가된 사이트만 바로 확인
     prune();
@@ -147,8 +156,9 @@
     const pid = deepPid;
     deepPid = null;
     if (pid) {
-      const p = products.find(x => String(x.id) === pid);
-      if (p) openDetail(p); else toast(S01 ? '판매 종료된 상품입니다' : '마감된 공구입니다');
+      const p = site.find(x => String(x.id) === pid);
+      if (p && !inTab(p)) setTab(ptypeOf(p), location.search);  // 12/30 링크 상품이 있는 탭으로
+      if (p) openDetail(p); else toast(S01 || (TABBED && !GB_PAGE) ? '판매 종료된 상품입니다' : '마감된 공구입니다');
     }
   }
   // 12/29 shop01 재방문: 저장된 목록 먼저 표시 → 최신 정보로 바로 교체 (24시간 지난 목록은 사용 안 함, 주문 때 서버가 다시 확인)
@@ -157,7 +167,7 @@
     if (!c || !Array.isArray(c.products) || !c.products.length || Date.now() - c.t > 864e5) return;
     showTabs = c.show_tabs || null;
     allProducts = c.products;
-    products = allProducts.filter(inPage);
+    split();
     render();
   }
   let deepPid = new URLSearchParams(location.search).get('p');
@@ -169,7 +179,7 @@
     const used = {};
     Object.keys(cart).forEach(k => {
       const { id, size, color } = parseKey(k);
-      const p = products.find(x => x.id === id);
+      const p = cartProduct(id);
       if (!p && allProducts.some(x => x.id === id)) { before--; return; }  // 12/19 다른 페이지(라이브·다른 공구) 상품 = 안내 없이 제외
       if (!p || soldOut(p) || (hasSizes(p) ? !p.sizes.some(z => z.size === size) : size)) return;
       if (colorsOf(p).length ? !colorsOf(p).includes(color) : color) return;
@@ -188,7 +198,7 @@
   // 노출 규칙 = 서버 product_on: 종료일 있으면 종료일까지 / 없으면 오늘 판매일, 얼리버드 소진 시 숨김, 접수 OFF면 라이브만 제외
   const visibleNow = r => r && r.active && !r.hidden && bizStart &&
     (!r.start_at || new Date(r.start_at).getTime() <= nowMs()) &&
-    (r.end_at ? new Date(r.end_at).getTime() > nowMs() : r.ptype === '공구' || new Date(r.shown_at) >= new Date(bizStart)) &&
+    (r.end_at ? new Date(r.end_at).getTime() > nowMs() : r.ptype === '공구' || r.ptype === '전시' || new Date(r.shown_at) >= new Date(bizStart)) &&
     !(r.ptype === '얼리버드' && (r.stock ?? 1) <= 0) && (accepting || ptypeOf(r) !== '라이브');
   const pick = r => ({
     id: r.id, name: r.name, price: r.price, image_url: r.image_url, kind: r.kind, stock: r.stock, sizes: r.sizes,
@@ -208,7 +218,7 @@
       allProducts.push(pick(row));
       allProducts.sort((a, b) => new Date(b.shown_at) - new Date(a.shown_at) || b.id - a.id);
     }
-    products = allProducts.filter(inPage);
+    split();
     prune();
     render();
     refreshDetail();
@@ -223,81 +233,49 @@
     if (ms > 0 && ms < 2 ** 31 - 1) dayTimer = setTimeout(refresh, ms);
   }
 
-  // 판매 유형 탭: 공구·얼리버드·이벤트 상품 있을 때만 표시. 기본 = 라이브 (접수 OFF면 첫 공구 유형)
-  const TYPES = ['라이브', '공구', '얼리버드', '이벤트'];
   const ptypeOf = p => p.ptype || '라이브';
   // ─── 12/19 공구1·2·3 묶음 ───
   const gbOf = p => Number(p.gb_no) || 1;
   const gbKey = n => (n === 1 ? '공구' : '공구' + n);  // 노출 스위치 이름 (공구1 = 기존 '공구')
-  const gbPath = n => '/groupbuy' + (n === 1 ? '' : n);
   const gbShown = n => !showTabs || showTabs[gbKey(n)] !== false;
-  const inPage = p => (GB_PAGE ? ptypeOf(p) === '공구' && (gbOf(p) === 4) === S01 && gbShown(gbOf(p)) : ptypeOf(p) === '라이브');
-  const gbOpen = () => [1, 2, 3].filter(n => gbShown(n) && allProducts.some(p => ptypeOf(p) === '공구' && gbOf(p) === n));  // 상품 있는 공구
-  function gbTarget() {  // 라이브 옆 공구 탭: 관리자 선택 → 없으면 켜진 다른 공구 → 전부 없으면 0(탭 숨김)
-    const main = Number((showTabs || {}).gb_main) || 1;
-    return [main, 1, 2, 3].find(n => gbShown(n) && allProducts.some(p => ptypeOf(p) === '공구' && gbOf(p) === n)) || 0;
+  // 이 주소에서 주문할 수 있는 상품. 바로배송은 노출 OFF여도 링크 상세·주문 가능(목록·탭에서만 숨김, 기존 규칙)
+  const inSite = p => (S01 ? ptypeOf(p) === '공구' && gbOf(p) === 4
+    : ptypeOf(p) === '공구' ? gbOf(p) !== 4 && gbShown(gbOf(p)) : TABBED && TABS.includes(ptypeOf(p)));
+  const listed = p => ptypeOf(p) !== '전시' || !showTabs || showTabs.전시 !== false;
+  const inTab = p => ptypeOf(p) === tab && listed(p);
+  const tabOpen = t => t === '라이브' || site.some(p => ptypeOf(p) === t && listed(p));  // 상품 없는 탭 숨김. 라이브 = 직접 요청하기·접수 안내가 있어 항상 표시
+  function split() {
+    site = allProducts.filter(inSite);
+    if (TABBED && !tabOpen(tab)) tab = '라이브';
+    products = site.filter(inTab);
+  }
+  function setTab(t, search = '') {
+    if (!TABBED || !tabOpen(t)) return;
+    tab = t;
+    window.history.replaceState(window.history.state, '', TAB_PATH[t] + search);
+    split();
+    render();
+    scrollTo({ top: 0 });
   }
   // ─── 12/19 공구: 마감 칩·남은 시간·기존가 (서버 시각 기준) ───
   const nowMs = () => Date.now() + skew;
   const kstDayNo = ms => Math.floor((ms + 9 * 36e5) / 864e5);
   const kd = ms => new Date(ms + 9 * 36e5);
   const WK = '일월화수목금토';
-  const md2 = ms => { const d = kd(ms); return `${d.getUTCMonth() + 1}.${String(d.getUTCDate()).padStart(2, '0')}`; };
-  const mdw = ms => `${md2(ms)}(${WK[kd(ms).getUTCDay()]})`;
-  function gbChip(p) {  // 종료일 없음 = 표시 없음 / 마지막 날 = 강조 + 움직이는 시계
-    if (!p.end_at) return null;
-    const end = new Date(p.end_at).getTime();
-    const n = kstDayNo(end) - kstDayNo(nowMs());
-    if (n <= 0) return { cls: 'today', txt: '오늘 마감', go: 1 };
-    if (n <= 3) return { cls: 'near', txt: 'D-' + n };
-    return { cls: 'far', txt: '~' + md2(end) };
-  }
-  const chipHtml = c => (c ? `<span class="gdl ${c.cls}"><i class="ck${c.go ? ' go' : ''}"></i>${c.txt}</span>` : '');
-  function gbLeftTxt(p) {
-    if (!p.end_at) return '';
-    const ms = new Date(p.end_at).getTime() - nowMs();
-    if (ms <= 0) return '마감';
-    const n = kstDayNo(new Date(p.end_at).getTime()) - kstDayNo(nowMs());
-    if (n > 0) return n + '일 남음';
-    const m = Math.floor(ms / 6e4);
-    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} 남음`;
-  }
-  // 시즌 이미지: web/img/ 파일만 덮어쓰기 후 배포로 교체. 파일 없으면 글자(SHOP)·뱃지 숨김
-  const HEAD_IMG = { 얼리버드: 'img/h-early.webp', 이벤트: 'img/h-event.webp' };  // 라이브·공구 = 글자
-  // 12/05 좌상단 배지 1개(아이콘+문구): 카드 사진 왼쪽 위 + 상세 대표 사진 아래. 라이브는 없음
-  const TAG = { 얼리버드: ['eb', '얼리버드 특가(24H)', '24H'], 공구: ['gg', '공동구매', '공구'], 이벤트: ['ev', '이벤트 특가', '특가'] };  // [아이콘, 상세 문구, 카드 문구]
-  const tagOf = (p, full) => { const t = TAG[ptypeOf(p)]; return t ? `<span class="tg"><i class="bi ${t[0]}"></i><span class="t1 ${t[0]}">${full ? t[1] : t[2]}</span></span>` : ''; };
-  const SOLD = GB_PAGE ? '<span class="soldout">품절</span>' : '<span class="soldout"><img src="img/sold.webp" alt="품절"></span>';
-  if (!GB_PAGE) Object.values(HEAD_IMG).forEach(s => { new Image().src = s; });  // 탭 전환 깜빡임 방지
-  function setHead(t) {
-    const h = $('#shopName');
-    if (h.dataset.t === t) return;
-    h.dataset.t = t;
-    if (!HEAD_IMG[t]) { h.textContent = S01 ? 'shop01' : t === '공구' ? '공구' : C.SHOP_NAME; return; }
-    h.innerHTML = `<img class="hd-img" src="${HEAD_IMG[t]}" alt="SHOP" onerror="this.parentNode.textContent='SHOP'">`;
-  }
-  // 12/18 영문 주소: /live·/groupbuy·/event (예전 ?t=공구, ?t=groupbuy도 동작). 탭 누르면 주소·페이지명도 바뀜
-  const SLUG = { 라이브: 'live', 공구: 'groupbuy', 얼리버드: 'earlybird', 이벤트: 'event' };
-  const TITLE = { 라이브: 'Live Order', 공구: 'Group Buy', 얼리버드: 'Early Bird', 이벤트: 'Event' };
-  const bySlug = s => TYPES.find(t => t === s || SLUG[t] === s) || null;
-  if (GB_PAGE) {
-    document.body.classList.add('lp');
-    document.body.classList.toggle('s01', S01);
-    $('#orderBtn').textContent = '담은 상품 주문';
-    // 12/29 목록 버튼 = 큰 화살표, 담기 = 작은 장바구니 아이콘
-    $('#detail .dt-top [data-close]').innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>목록';
-    $('#dtAdd').innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2.2l2.3 11h10.2l2-7.5H6.2"/><circle cx="9" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/></svg><small>담기</small>';
-  }
-  if (S01) {
-    document.querySelectorAll('a[href="/order"]').forEach(a => { a.href = '/order?s=shop01'; });  // 주문조회 뒤로가기 = shop01
-    $('#reviewGb').textContent = '배송: 입금일로부터 3~4주 소요';
-  }  // 12/28 럭키픽 화면 디자인(style.css body.lp)
-  const ptab = GB_PAGE ? '공구' : '라이브';  // 12/19 페이지 = 탭 1개 고정 (얼리버드·이벤트 탭 숨김, 코드 유지)
-  if (GB_PAGE && /[?&]t=/.test(location.search)) window.history.replaceState(null, '', gbPath(GB_PAGE) + location.search.replace(/([?&])t=[^&]*&?/, '$1').replace(/[?&]$/, ''));
-  // 라이브 페이지 [공구] 탭 = 다른 페이지로 이동 (관리자가 고른 공구, 꺼짐·상품 없음이면 켜진 다른 공구)
+  const SOLD = '<span class="soldout">품절</span>';
+  const TITLE = { 라이브: 'Live Order', 전시: '2days', 공구: 'Group Buy' };
+  // 12/30 화면 디자인 = 모든 주소가 body.lp (index.html·shop01.html에 고정)
+  document.body.classList.toggle('s01', S01);
+  $('#shopName').textContent = S01 ? 'shop01' : GB_SITE ? '공구' : C.SHOP_NAME;
+  $('#orderBtn').textContent = '담은 상품 주문';
+  // 12/29 목록 버튼 = 큰 화살표, 담기 = 작은 장바구니 아이콘
+  $('#detail .dt-top [data-close]').innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>목록';
+  $('#dtAdd').innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2.2l2.3 11h10.2l2-7.5H6.2"/><circle cx="9" cy="19" r="1.3"/><circle cx="16.5" cy="19" r="1.3"/></svg>'; $('#dtAdd').setAttribute('aria-label', '장바구니 담기');
+  if (S01) document.querySelectorAll('a[href="/order"]').forEach(a => { a.href = '/order?s=shop01'; });  // 주문조회 뒤로가기 = shop01
+  if (/[?&]t=/.test(location.search)) window.history.replaceState(null, '', (TABBED ? TAB_PATH[tab] : '/groupbuy') + location.search.replace(/([?&])t=[^&]*&?/, '$1').replace(/[?&]$/, ''));  // 예전 ?t= 주소
   $('#ptabs').addEventListener('click', e => {
-    const b = e.target.closest('[data-gb]');
-    if (b) location.href = gbPath(Number(b.dataset.gb));
+    const b = e.target.closest('[data-ptab]');
+    if (b && b.dataset.ptab !== tab) setTab(b.dataset.ptab);
   });
 
   // 12/28 헤더 아이콘(고양이·가랜드·풍선): 접속할 때마다 무작위, 같은 그림은 연속 X, 화면 폭에 맞춰 개수 자동
@@ -307,7 +285,7 @@
   const HD_W = 36, HD_GAP = 6;
   let hdDone = false, hdFit = null;
   function hdIntro() {
-    if (!GB_PAGE || hdDone) return;
+    if (hdDone) return;
     hdDone = true;
     const box = $('#hdIcons'), order = [];
     box.hidden = false;
@@ -339,69 +317,35 @@
       t = setTimeout(() => box.classList.remove('pause'), 250);
     }, { passive: true });
   }
-  // ─── 12/21 공구 목표 개수: 예약접수 → 도달 시 확정 → 입금 (목표 없는 공구 = 기존 방식) ───
-  // 12/28 한 페이지에 모음: 담긴 상품이 속한 공구 중 목표 있는 것 (미확정 먼저). ids = 상품 번호 목록
-  const gbGroup = ids => {
-    if (!GB_PAGE) return null;
-    const nos = new Set(allProducts.filter(p => ids.includes(p.id)).map(gbOf));
-    const list = gbGroups.filter(g => g.target > 0 && nos.has(Number(g.gb_no)));
-    return list.find(g => !g.confirmed) || list[0] || null;
-  };
-  const gbReserve = () => { const g = gbGroup(picked().map(p => p.id)); return !!g && !g.confirmed; };  // 지금 주문하면 예약접수
-  function renderGbBar(hasItems) {
-    const g = gbOpen().length === 1 ? gbGroup(products.map(p => p.id)) : null;  // 공구가 여러 개면 막대 숨김
-    $('#gbBar').hidden = !g || !hasItems;
-    if (!g || !hasItems) return;
-    const t = g.target, c = Math.min(g.count, t);
-    const pct = g.confirmed ? 100 : Math.round(c / t * 100);
-    $('#gbBarTxt').innerHTML = g.confirmed ? '<b>공구 확정 ✓</b> · 마감까지 주문 가능'
-      : pct < 30 ? `모집 중 · <b>${t}개</b> 모이면 공구 확정`  // 30% 미만 = 숫자 숨김
-      : `<b>${c}/${t}개</b> · ${t - c}개 더 주문되면 확정`;
-    $('#gbBarFill').style.width = pct + '%';
-    $('#gbBar').classList.toggle('done', !!g.confirmed);
-  }
-  const dueTxt = () => { const d = kd(nowMs() + 864e5); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WK[d.getUTCDay()]}) 23:59`; };  // 다음날 23:59
   function render() {
-    const gbT = GB_PAGE ? 0 : gbTarget();
-    $('#ptabs').hidden = !gbT;
-    $('#ptabs').innerHTML = gbT ? `<button type="button" data-ptab="라이브" class="on">라이브</button><button type="button" data-ptab="공구" data-gb="${gbT}">공구</button>` : '';
-    document.title = S01 ? 'shop01' : GB_PAGE ? C.GB_NAME || TITLE.공구 : TITLE[ptab] || 'Live Order';
-    const onLiveTab = ptab === '라이브';
-    setHead(ptab);
-    const shown = products;  // 이 페이지 상품만 (inPage)
-    $('#empty').textContent = S01 ? '등록된 상품이 없습니다.' : GB_PAGE ? '진행 중인 공구가 없습니다.' : '현재 판매 중인 상품이 없습니다.';
+    const tabs = TABBED ? TABS.filter(tabOpen) : [];
+    $('#ptabs').hidden = tabs.length < 2;
+    $('#ptabs').innerHTML = tabs.map(t => `<button type="button" data-ptab="${t}"${t === tab ? ' class="on" aria-current="page"' : ''}>${TAB_NAME[t]}</button>`).join('');
+    document.title = S01 ? 'shop01' : GB_SITE ? C.GB_NAME || TITLE.공구 : TITLE[tab];
+    const onLiveTab = tab === '라이브', gbTab = tab === '공구';
+    const shown = products;
+    $('#empty').textContent = S01 ? '등록된 상품이 없습니다.' : gbTab ? '진행 중인 공구가 없습니다.' : '현재 판매 중인 상품이 없습니다.';
     $('#closed').hidden = accepting || !onLiveTab;
     $('#hint').hidden = !accepting || !onLiveTab;
-    // 헤더 오른쪽: 공구 = 주문조회, 그 외 = live 배지(접수 중)
-    const gbTab = ptab === '공구';
-    $('#liveImg').hidden = gbTab || !accepting;
+    // 헤더 오른쪽: 공구 = 주문조회, 라이브 = live 배지(접수 중)
+    $('#liveImg').hidden = !onLiveTab || !accepting;
     if (!$('#liveImg').hidden && !$('#liveImg').src) $('#liveImg').src = $('#liveImg').dataset.src;
     $('#reqOpen').hidden = !onLiveTab;  // 12/19 직접 요청하기 = 라이브 탭만
-    renderGbBar(shown.length > 0);
     // 12/29 주문조회: 목록 맨 아래 작은 글자, 주문한 적 있는 휴대폰만 오른쪽 위에도 표시
-    $('#trackLink').hidden = !GB_PAGE || !store.get('track', null);
+    $('#trackLink').hidden = !gbTab || !store.get('track', null);
     if (hdFit) hdFit();
-    $('#lpFoot').hidden = !GB_PAGE;
+    $('#lpFoot').hidden = !gbTab;
     $('#sortBar').hidden = !S01 || shown.length < 2;
-    if (GB_PAGE) { renderGbCards(shown); hdAfterPhotos(); } else $('#products').innerHTML = shown.map(p => {
-      const on = productQty(p.id) > 0;
-      const out = soldOut(p);
-      return `<article class="card${out ? ' out' : ''}">
-        <button class="media" type="button" data-detail="${p.id}" aria-label="${esc(p.name)} 상세 보기">
-          ${thumbOf(p) ? `<img src="${esc(thumbOf(p))}" alt="${esc(p.name)}" loading="lazy">` : `<span class="noimg">${esc(p.name)}</span>`}
-          ${out ? SOLD : tagOf(p)}
-          ${on && !out ? '<span class="incart">담김</span>' : ''}
-        </button>
-        <div class="body"><div class="price">${priceLabel(p)}</div>${ptypeOf(p) === '공구' && p.stock != null && p.stock > 0 && p.stock <= 5 ? `<div class="gleft">남은 수량 ${p.stock}개</div>` : ''}${!out && ptypeOf(p) === '공구' && (gbChip(p) || {}).go ? '<span class="gtoday">오늘 마감</span>' : ''}</div>
-      </article>`;
-    }).join('');
+    renderGbCards(shown);
+    hdAfterPhotos();
     $('#empty').hidden = (!accepting && onLiveTab) || shown.length > 0;
     const list = items();
     $('#cartBar').hidden = list.length === 0;
     renderPromo(list.length === 0);
     renderDue();
     $('#cartCount').textContent = count(list);
-    $('#cartTotal').textContent = won(sum(list));
+    const open = openItems();
+    $('#cartTotal').textContent = open.length ? won(sum(open)) : '접수 시간 아님';
     if (dlg.open && !$('#s-cart').hidden) renderCart();
   }
 
@@ -448,7 +392,7 @@
   }
   // ─── 12/29 공구 마감 안내 (럭키픽만): 상세 = D-2부터, 목록 = 마감 당일만. 서버 시각·실제 종료일 기준 ───
   function dueOf(p) {
-    if (!GB_PAGE || S01 || !p.end_at || soldOut(p)) return null;
+    if (S01 || ptypeOf(p) !== '공구' || !p.end_at || soldOut(p)) return null;
     const end = new Date(p.end_at).getTime(), left = end - nowMs();
     if (left <= 0) return null;
     const n = kstDayNo(end - 1) - kstDayNo(nowMs());  // 0시 정각 마감 = 전날 자정
@@ -483,6 +427,7 @@
       const list = shown.filter(p => !s01Tab || p.s01_tab === s01Tab);
       return list.length ? [{ name: '', list: list.sort((a, b) => soldOut(a) - soldOut(b) || sortCmp(a, b)) }] : [];
     }
+    if (tab !== '공구') return shown.length ? [{ name: '', list: [...shown].sort((a, b) => soldOut(a) - soldOut(b)) }] : [];  // 라이브·바로배송 = 최신순, 품절 맨 뒤
     const names = (showTabs || {}).gb_names || {};
     const map = new Map([['', []]]);
     gbOrder().forEach(n => {
@@ -495,7 +440,8 @@
     return [...map].map(([name, list]) => ({ name, list: list.sort((a, b) => soldOut(a) - soldOut(b) || sortCmp(a, b)) })).filter(c => c.list.length);  // 품절 = 카테고리 안 맨 뒤
   }
   const catBar = $('#gbCats');
-  const catTop = () => $('.top').offsetHeight + catBar.offsetHeight;
+  const barTop = () => $('.top').offsetHeight + $('#ptabs').offsetHeight;
+  const catTop = () => barTop() + catBar.offsetHeight;
   let catHold = 0;   // 카테고리를 누른 뒤 이동하는 동안은 선택 표시 고정
   let catJump = GB_PAGE > 1;  // /groupbuy2·3 링크 = 처음 1번 그 카테고리로 이동
   function catOn(i) {
@@ -526,16 +472,14 @@
     if (b && S01) { s01Tab = Number(b.dataset.tab); render(); scrollTo({ top: 0 }); return; }
     if (b) catGo([...catBar.children].indexOf(b), true);
   });
-  if (GB_PAGE) {
-    addEventListener('scroll', catSpy, { passive: true });
-    // 맨 위로 버튼: 메인 = 화면 1개 이상, 상세 = 사진 영역 1개 이상 내려가면 표시
-    const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
-    const sc = $('#dtScroll');
-    addEventListener('scroll', () => $('#toTop').classList.toggle('on', scrollY > innerHeight), { passive: true });
-    sc.addEventListener('scroll', () => $('#dtTop').classList.toggle('on', sc.scrollTop > sc.clientHeight), { passive: true });
-    $('#toTop').onclick = () => scrollTo({ top: 0, behavior: smooth() });
-    $('#dtTop').onclick = () => sc.scrollTo({ top: 0, behavior: smooth() });
-  }
+  addEventListener('scroll', catSpy, { passive: true });
+  // 맨 위로 버튼: 메인 = 화면 1개 이상, 상세 = 사진 영역 1개 이상 내려가면 표시
+  const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  const sc = $('#dtScroll');
+  addEventListener('scroll', () => $('#toTop').classList.toggle('on', scrollY > innerHeight), { passive: true });
+  sc.addEventListener('scroll', () => $('#dtTop').classList.toggle('on', sc.scrollTop > sc.clientHeight), { passive: true });
+  $('#toTop').onclick = () => scrollTo({ top: 0, behavior: smooth() });
+  $('#dtTop').onclick = () => sc.scrollTo({ top: 0, behavior: smooth() });
   function renderGbCards(shown) {
     const cats = gbCats(shown);
     const named = cats.filter(c => c.name);
@@ -557,13 +501,14 @@
       }
       catOn([...catBar.children].findIndex(b => Number(b.dataset.tab) === s01Tab));
     }
-    $('.top').classList.toggle('catted', !catBar.hidden);
-    catBar.style.top = $('.top').offsetHeight + 'px';
+    $('.top').classList.toggle('catted', !catBar.hidden || !$('#ptabs').hidden);
+    $('#ptabs').style.top = $('.top').offsetHeight + 'px';
+    catBar.style.top = barTop() + 'px';
     const box = $('#products');
     box.classList.add('gbl');
-    box.classList.toggle('one', shown.length <= 2);  // 휴대폰에서 1~2개 = 1줄 1개 크게
+    box.classList.toggle('one', shown.length === 1);  // 휴대폰에서 1개뿐이면 크게, 2개부터 2열
     box.innerHTML = shown.map((p, i) => {
-      const out = soldOut(p), src = shown.length <= 2 ? p.image_url || thumbOf(p) : thumbOf(p);  // 1줄 1개 = 큰 사진
+      const out = soldOut(p), src = shown.length === 1 ? p.image_url || thumbOf(p) : thumbOf(p);  // 1줄 1개 = 큰 사진
       return `${first.has(p.id) ? `<h2 class="gcat">${esc(first.get(p.id))}</h2>` : ''}<article class="card${out ? ' out' : ''}" data-id="${p.id}">
         <button class="media" type="button" data-detail="${p.id}" aria-label="${esc(p.name)} 상세 보기">
           ${src ? `<img src="${esc(src)}" alt="${esc(p.name)}"${i > 1 ? ' loading="lazy"' : ''}>` : `<span class="noimg">${esc(p.name)}</span>`}
@@ -573,7 +518,7 @@
       </article>`;
     }).join('');
     fadeImgs(box);
-    if (catJump && !deepPid) {
+    if (catJump && !deepPid && tab === '공구') {
       catJump = false;
       const i = named.findIndex(c => c.list.some(p => gbOf(p) === GB_PAGE));
       if (!catBar.hidden && i > 0) return catGo(i, false);
@@ -634,7 +579,7 @@
   function renderPromo(cartEmpty) {
     const list = promoList();
     const bar = $('#promoBar');
-    const liveTab = ptab === '라이브';  // 12/19 쇼핑몰 신상품 = 라이브 탭만 (하단 막대·완료 화면)
+    const liveTab = tab === '라이브';  // 12/19 쇼핑몰 신상품 = 라이브 탭만 (하단 막대·완료 화면)
     const show = cartEmpty && liveTab && list.length > 0;
     bar.hidden = !show;
     document.body.classList.toggle('has-promo', show);
@@ -707,25 +652,23 @@
     s01One();
     // 대표 사진 아래 세부 사진 세로로 (상세를 열 때만 불러옴)
     const ph = photosOf(p);
-    $('#dtMedia').innerHTML = (ph.length ? `<img src="${esc(ph[0])}" alt="${esc(p.name)}">` : `<div class="noimg">${esc(p.name)}</div>`) +
-      SOLD.replace('<span', '<span id="dtSold" hidden') + (tagOf(p) ? `<div class="t1row">${tagOf(p, 1)}</div>` : '');
-    const gb = ptypeOf(p) === '공구';
-    detail.classList.toggle('gb', gb);  // 12/19 공구: 위 = 사진 넘기기, 아래 = 정보 박스 → 옵션 → 세부 사진 세로 나열
-    if (gb && ph.length > 1) {
-      $('#dtMedia').innerHTML = `<div class="gwrap"><div class="gslide">${ph.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)} ${i + 1}"${i ? ' loading="lazy"' : ''}>`).join('')}</div>`
-        + `<span class="gdots" id="gCnt" aria-hidden="true">${ph.map((u, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</span></div>` + ZBTN + SOLD.replace('<span', '<span id="dtSold" hidden') + `<div class="t1row">${tagOf(p, 1)}</div>`;
-      const sl = $('#dtMedia .gslide');
-      sl.addEventListener('scroll', () => { const n = Math.round(sl.scrollLeft / sl.clientWidth); [...$('#gCnt').children].forEach((d, i) => d.classList.toggle('on', i === n)); }, { passive: true });
-    }
-    if (gb && ph.length === 1) $('#dtMedia').insertAdjacentHTML('beforeend', ZBTN);
+    $('#dtMedia').innerHTML = (ph.length > 1
+      ? `<div class="gwrap"><div class="gslide">${ph.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)} ${i + 1}"${i ? ' loading="lazy"' : ''}>`).join('')}</div>`
+        + `<span class="gdots" id="gCnt" aria-hidden="true">${ph.map((u, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</span></div>`
+      : ph.length ? `<img src="${esc(ph[0])}" alt="${esc(p.name)}">` : `<div class="noimg">${esc(showName(p))}</div>`)
+      + (ph.length ? ZBTN : '') + SOLD.replace('<span', '<span id="dtSold" hidden');
+    detail.classList.add('gb');  // 위 = 사진 넘기기, 아래 = 옵션 고정 + 세부 사진 세로 나열 (12/30 모든 상품)
+    const sl = $('#dtMedia .gslide');
+    if (sl) sl.addEventListener('scroll', () => { const n = Math.round(sl.scrollLeft / sl.clientWidth); [...$('#gCnt').children].forEach((d, i) => d.classList.toggle('on', i === n)); }, { passive: true });
     const det = ph.slice(1);
     const GB_MAX = 20;
     const imgs = list => list.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)} 세부 ${i + 1}" loading="lazy">`).join('');
-    $('#dtDetails').innerHTML = (gb ? '<h3 class="gdh">상세 사진</h3>' : '') + imgs(gb ? det.slice(0, GB_MAX) : det)
-      + (gb && det.length > GB_MAX ? `<button type="button" class="btn gmore" id="gMore">사진 더 보기 (${det.length - GB_MAX}장)</button>` : '');
-    if (gb && det.length > GB_MAX) $('#gMore').onclick = e => { e.currentTarget.outerHTML = imgs(det.slice(GB_MAX)); };
+    $('#dtDetails').innerHTML = imgs(det.slice(0, GB_MAX))
+      + (det.length > GB_MAX ? `<button type="button" class="btn gmore" id="gMore">사진 더 보기 (${det.length - GB_MAX}장)</button>` : '');
+    if (det.length > GB_MAX) $('#gMore').onclick = e => { e.currentTarget.outerHTML = imgs(det.slice(GB_MAX)); };
     $('#dtDetails').hidden = ph.length < 2;
-    if (GB_PAGE) { fadeImgs($('#dtMedia')); fadeImgs($('#dtDetails')); }
+    fadeImgs($('#dtMedia'));
+    fadeImgs($('#dtDetails'));
     $('#dtName').textContent = p.name;
     ['#dtSizeSec', '#dtColorSec'].forEach(s => $(s).classList.remove('need'));
     renderDetail();
@@ -733,7 +676,7 @@
     detail.showModal();
     $('#dtScroll').scrollTop = 0;
   }
-  // 12/19 확대 보기 (공구만): 오른쪽 위 돋보기 버튼 눌렀을 때만. 두 손가락 확대·두 번 탭 확대·드래그 이동 (shop.html과 같은 방식)
+  // 12/19 확대 보기 (공구만): 오른쪽 아래 돋보기 버튼 눌렀을 때만. 두 손가락 확대·두 번 탭 확대·드래그 이동 (shop.html과 같은 방식)
   const ZBTN = '<button type="button" class="zbtn" id="zBtn" aria-label="사진 확대"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/></svg></button>';
   const Z = { s: 1, fit: 0, d0: 0, s0: 1, tap: 0 };
   const zv = $('#zv'), zi = $('#zi');
@@ -778,7 +721,7 @@
     zOpen(photosOf(dt)[i] || photosOf(dt)[0]);
   });
   // 12/28 사이즈표: sizes[].dim = [[항목, 값]] (cm)
-  const dimsOf = p => (GB_PAGE && hasSizes(p) ? p.sizes.filter(z => Array.isArray(z.dim) && z.dim.length) : []);
+  const dimsOf = p => (hasSizes(p) ? p.sizes.filter(z => Array.isArray(z.dim) && z.dim.length) : []);
   function openSizeTable() {
     const zs = dimsOf(dt), ls = [...new Set(zs.flatMap(z => z.dim.map(d => d[0])))];
     $('#szBody').innerHTML = `<table><tr><th>사이즈</th>${ls.map(l => `<th>${esc(l)}</th>`).join('')}</tr>${zs.map(z =>
@@ -813,15 +756,9 @@
     const dz = dimsOf(p), dOn = dz.find(z => z.size === dtSize);
     $('#dtDim').hidden = S01 || !dOn;
     $('#dtDim').textContent = dOn ? dOn.dim.map(d => d.join(' ')).join(' · ') + ' cm' : '';
-    $('#dtSizes').innerHTML = hasSizes(p) ? (dz.length && !S01 ? '<button type="button" class="btn chip lbtn" data-szt><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>사이즈표</button>' : '') + p.sizes.map(z => `<button class="btn chip${z.size === dtSize ? ' on' : ''}" data-size="${esc(z.size)}"${noCombo(p, z.size, dtColor) ? ' disabled' : ''}>${esc(z.size)}${same ? '' : `<small>${won(sizePrice(p, z.size))}</small>`}</button>`).join('') : '';
+    $('#dtSizes').innerHTML = hasSizes(p) ? p.sizes.map(z => `<button class="btn chip${z.size === dtSize ? ' on' : ''}" data-size="${esc(z.size)}"${noCombo(p, z.size, dtColor) ? ' disabled' : ''}>${esc(z.size)}${same ? '' : `<small>${won(sizePrice(p, z.size))}</small>`}</button>`).join('') + (dz.length && !S01 ? '<button type="button" class="lbtn" data-szt>사이즈표</button>' : '') : '';
     $('#dtColorSec').hidden = !colorsOf(p).length;
-    $('#dtColors').innerHTML = (GB_PAGE ? labelsOf(p).map((u, i, a) => `<button type="button" class="btn chip lbtn" data-lb="${i}" aria-label="컬러 번호 사진 크게 보기"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>컬러표${a.length > 1 ? i + 1 : ''}</button>`).join('') : '') + colorsOf(p).map(c => `<button class="btn chip${c === dtColor ? ' on' : ''}" data-color="${esc(c)}"${hasSizes(p) && p.sizes.every(z => noCombo(p, z.size, c)) ? ' disabled' : ''}>${esc(colorTxt(c))}</button>`).join('');
-    const lb = GB_PAGE ? [] : labelsOf(p);  // 12/28 럭키픽 = 컬러 칸의 [컬러표] 버튼으로 확대
-    $('#dtLabels').hidden = !lb.length;
-    if ($('#dtLabels').dataset.k !== lb.join('|')) {  // 같은 사진이면 다시 그리지 않음 (깜빡임 방지)
-      $('#dtLabels').dataset.k = lb.join('|');
-      $('#dtLabels').innerHTML = lb.map((u, i) => `<button type="button" data-lb="${i}" aria-label="컬러 번호 사진 크게 보기"><img src="${esc(u)}" alt="컬러 번호 사진 ${i + 1}"></button>`).join('');
-    }
+    $('#dtColors').innerHTML = colorsOf(p).map(c => `<button class="btn chip${c === dtColor ? ' on' : ''}" data-color="${esc(c)}"${hasSizes(p) && p.sizes.every(z => noCombo(p, z.size, c)) ? ' disabled' : ''}>${esc(colorTxt(c))}</button>`).join('') + labelsOf(p).map((u, i, a) => `<button type="button" class="lbtn" data-lb="${i}" aria-label="컬러표 사진 크게 보기">컬러표${a.length > 1 ? i + 1 : ''}</button>`).join('');
     if (S01) {
       if (hasSizes(p) && p.sizes.length === 1) $('#dtSizes').innerHTML = `<span class="one">${esc(dtSize)}</span>`;
       if (colorsOf(p).length === 1) $('#dtColors').innerHTML = `<span class="one">${esc(colorTxt(dtColor))}</span>`;
@@ -837,23 +774,22 @@
     $('#dtOrder').classList.toggle('ask', !out && askPrice(p));  // 문의형: 테두리 버튼
     $('#dtOrder').dataset.ptype = p.ptype || '라이브';
     // 12/29 옵션을 모두 고르기 전 = 연회색 버튼 (누르면 고를 칸 안내)
-    const need = GB_PAGE && !out && !askPrice(p) && ((hasSizes(p) && !dtSize) || (colorsOf(p).length > 0 && !dtColor));
+    const need = !out && !askPrice(p) && ((hasSizes(p) && !dtSize) || (colorsOf(p).length > 0 && !dtColor));
     $('#dtOrder').classList.toggle('wait', need);
-    $('#dtOrder').textContent = out ? '품절' : askPrice(p) ? '문의하기' : need ? '옵션을 선택해 주세요' : '주문하기';
+    $('#dtOrder').textContent = out ? '품절' : askPrice(p) ? '문의하기' : need ? (colorsOf(p).length && !dtColor ? '컬러를 선택해 주세요' : '사이즈를 선택해 주세요') : '주문하기';
   }
   // 12/19 공구 정보 박스 3줄: 공구가 / 기간(+남은 시간) / 배송
   function renderGbBox(p) {
-    const box = $('#dtGb');
-    const gb = ptypeOf(p) === '공구';
-    box.hidden = true;  // 12/28 정보 박스(공구가·기간·배송) 대신 하단에 상품명·가격 고정. 배송 안내는 주문서에서 1번
-    $('#dtPin').hidden = !gb;
-    $('#dtTrack').hidden = !GB_PAGE || !store.get('track', null);
+    $('#dtGb').hidden = true;  // 12/28 정보 박스 대신 하단에 상품명·가격 고정
+    $('#dtPin').hidden = false;
+    $('#dtShip').hidden = ptypeOf(p) !== '전시' || askPrice(p);  // 12/30 바로배송만 발송 기간 표시
+    $('#dtShip').textContent = SHIP_Q;
+    $('#dtTrack').hidden = ptypeOf(p) !== '공구' || !store.get('track', null);
     const due = dueOf(p);
     $('#dtDue').hidden = !due;
     $('#dtDue').classList.toggle('today', !!due && due.today);
     $('#dtDue').textContent = !due ? '' : due.today ? due.when + ' · ' + due.left : due.txt;
-    $('#dtPrice').hidden = gb;
-    if (gb) { $('#dtPinName').textContent = showName(p); $('#dtPinPrice').textContent = dtSize && !(S01 && askPrice(p)) ? won(sizePrice(p, dtSize)) : priceLabel(p); }
+    $('#dtPinName').textContent = showName(p); $('#dtPinPrice').textContent = dtSize && !(S01 && askPrice(p)) ? won(sizePrice(p, dtSize)) : priceLabel(p);
   }
   // 1분마다: 공구 상세 남은 시간 갱신, 마감 지난 공구는 목록에서 빼기
   setInterval(() => {
@@ -862,13 +798,13 @@
     }
     const before = products.length;
     allProducts = allProducts.filter(p => !(ptypeOf(p) === '공구' && p.end_at && new Date(p.end_at).getTime() <= nowMs()));
-    products = allProducts.filter(inPage);
+    split();
     if (products.length !== before) render(); else renderDue();
   }, 6e4);
   // 목록 갱신 시 상세도 최신 상태로 (선택한 옵션이 사라졌으면 선택 해제)
   function refreshDetail() {
     if (!detail.open) return;
-    const p = products.find(x => x.id === dt.id);
+    const p = site.find(x => x.id === dt.id);
     if (!p) { detail.close(); return toast('판매 종료된 상품입니다'); }
     dt = p;
     if (dtSize && !(hasSizes(p) && p.sizes.some(z => z.size === dtSize))) dtSize = '';
@@ -888,7 +824,7 @@
     if (b.dataset.size != null) { dtSize = b.dataset.size; $('#dtSizeSec').classList.remove('need'); }
     else { dtColor = b.dataset.color; $('#dtColorSec').classList.remove('need'); }
     if (noCombo(dt, dtSize, dtColor)) {  // 고른 사이즈가 없는 컬러 → 사이즈 다시 선택
-      toast(`${colorTxt(dtColor)}은 ${dtSize} 사이즈가 없습니다`);
+      toast(`${colorBig(dtColor)} · ${dtSize} 사이즈는 없습니다`);
       dtSize = '';
     }
     renderDetail();
@@ -904,7 +840,7 @@
 
   // 필수 옵션 미선택: 안내 + 빨간 테두리 + 해당 칸으로 이동
   function optionMissing() {
-    const miss = ptypeOf(dt) === '공구' && colorsOf(dt).length && !dtColor ? ['#dtColorSec', '컬러를 선택해 주세요'] : hasSizes(dt) && !dtSize ? ['#dtSizeSec', '사이즈를 선택해 주세요'] : colorsOf(dt).length && !dtColor ? ['#dtColorSec', '컬러를 선택해 주세요'] : null;
+    const miss = colorsOf(dt).length && !dtColor ? ['#dtColorSec', '컬러를 선택해 주세요'] : hasSizes(dt) && !dtSize ? ['#dtSizeSec', '사이즈를 선택해 주세요'] : null;
     if (!miss) return false;
     $(miss[0]).classList.add('need');
     $(miss[0]).scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -912,7 +848,7 @@
     return true;
   }
   function qtyFullMsg(p) {
-    return p.kind === '샘플' ? '샘플은 1인 1개까지 담을 수 있습니다' : `같은 상품은 최대 ${MAX_QTY}개까지 담을 수 있습니다`;
+    return p.kind === '샘플' ? '샘플은 1인 1개까지 담을 수 있습니다' : maxQty(p) < MAX_QTY ? `남은 수량이 ${maxQty(p)}개입니다` : `같은 상품은 최대 ${MAX_QTY}개까지 담을 수 있습니다`;
   }
   $('#dtAdd').onclick = () => {
     if (askPrice(dt)) return;
@@ -924,7 +860,7 @@
     saveCart();
     render();
     detail.close();
-    toast(GB_PAGE ? '담기 완료 · 아직 주문 전입니다' : '장바구니에 담았습니다');
+    toast('담기 완료 · 아직 주문 전입니다');
   };
   $('#dtOrder').onclick = async () => {
     if (askPrice(dt)) {  // 상품정보 복사 후 카톡 채널로 이동
@@ -973,8 +909,7 @@
     const n = { cart: 1, who: 2, check: 3, addr: 3, review: 4 }[step];
     $('#progress').hidden = !n;
     if (n) { $('#progBar').style.width = (n * 25) + '%'; 
-      if (GB_PAGE) $('#progLbl').innerHTML = ['상품', '주문자', '배송지', '확인'].map((t, i) => `<span${i === n - 1 ? ' class="on" aria-current="step"' : ''}>${t}</span>`).join('');
-      else $('#progLbl').textContent = n + ' / 4 단계'; }
+      $('#progLbl').innerHTML = ['상품', '주문자', '배송지', '확인'].map((t, i) => `<span${i === n - 1 ? ' class="on" aria-current="step"' : ''}>${t}</span>`).join(''); }
   }
   dlg.addEventListener('click', e => {
     if (e.target.matches('[data-back]')) show(history.pop() || 'cart', false);
@@ -990,30 +925,20 @@
     }
   });
 
+  // 12/29 장바구니: 체크한 상품만 주문. 삭제 = 선택삭제·전체삭제. 12/30 접수 OFF인 라이브 상품 = 체크 불가, 장바구니에 유지
   function renderCart() {
-    if (GB_PAGE) return renderGbCart();
-    const list = items();
-    $('#cartList').innerHTML = list.map(p => `<li>
-      ${p.img ? `<img class="thumb" src="${esc(p.img)}" alt="">` : '<span class="thumb"></span>'}
-      <span class="name">${itemName(p)}${p.req ? '<br><span class="pid">목록에 없는 상품</span>' : ''}
-      ${!p.req && (p.qty > 1 || p.max > 1) ? `<br><span class="qty"><button class="btn small" data-dec="${esc(p.key)}" ${p.qty <= 1 ? 'disabled' : ''}>−</button><b>${p.qty}</b><button class="btn small" data-inc="${esc(p.key)}" ${p.qty >= p.max ? 'disabled' : ''}>+</button></span>` : ''}</span>
-      <b>${won(p.price * p.qty)}</b><button class="btn small" ${p.req ? `data-rmreq="${p.key}"` : `data-rm="${esc(p.key)}"`}>삭제</button></li>`).join('');
-    $('#cartSum').textContent = won(sum(list));
-    $('#toWho').disabled = list.length === 0;
-  }
-  // 12/29 공구·shop01 장바구니: 체크한 상품만 주문. 삭제 = 선택삭제·전체삭제
-  function renderGbCart() {
-    const list = items(), on = picked();
+    const list = items(), open = openItems(), on = picked();
     $('#cartTools').hidden = !list.length;
-    $('#ckAll').checked = !!list.length && on.length === list.length;
-    $('#ckTxt').textContent = `전체선택 (${on.length}/${list.length})`;
+    $('#ckAll').checked = !!open.length && on.length === open.length;
+    $('#ckTxt').textContent = `전체선택 (${on.length}/${open.length})`;
     $('#rmSel').disabled = !on.length;
     $('#cartList').innerHTML = list.map(p => {
-      const opt = [p.size, colorTxt(p.color)].filter(Boolean).join(' / ');
-      return `<li class="ci"><label class="ckb"><input type="checkbox" data-ck="${esc(p.key)}" aria-label="${esc(p.name)} 선택"${off.has(p.key) ? '' : ' checked'}></label>
+      const opt = [p.size, colorBig(p.color)].filter(Boolean).join(' / ');
+      return `<li class="ci${p.closed ? ' shut' : ''}"><label class="ckb"><input type="checkbox" data-ck="${esc(p.key)}" aria-label="${esc(p.name)} 선택"${p.closed ? ' disabled' : off.has(p.key) ? '' : ' checked'}></label>
       ${p.img ? `<img class="thumb" src="${esc(p.img)}" alt="">` : '<span class="thumb"></span>'}
       <div class="cn"><div class="nm">${esc(p.base)}</div>${opt ? `<div class="op">${esc(opt)}</div>` : ''}
-      <div class="cr">${p.qty > 1 || p.max > 1 ? `<span class="qty"><button type="button" data-dec="${esc(p.key)}" aria-label="수량 줄이기"${p.qty <= 1 ? ' disabled' : ''}>−</button><b>${p.qty}</b><button type="button" data-inc="${esc(p.key)}" aria-label="수량 늘리기"${p.qty >= p.max ? ' disabled' : ''}>+</button></span>` : '<span></span>'}<span class="pr">${won(p.price * p.qty)}</span></div></div></li>`;
+      ${p.closed ? `<div class="op">접수 시간 아님 <button type="button" data-rm="${esc(p.key)}">삭제</button></div>` : ''}
+      <div class="cr">${!p.closed && (p.qty > 1 || p.max > 1) ? `<span class="qty"><button type="button" data-dec="${esc(p.key)}" aria-label="수량 줄이기"${p.qty <= 1 ? ' disabled' : ''}>−</button><b>${p.qty}</b><button type="button" data-inc="${esc(p.key)}" aria-label="수량 늘리기"${p.qty >= p.max ? ' disabled' : ''}>+</button></span>` : '<span></span>'}<span class="pr">${won(p.price * p.qty)}</span></div></div></li>`;
     }).join('') || '<li class="none">담은 상품이 없습니다</li>';
     $('#cartSum').textContent = won(sum(on));
     $('#toWho').disabled = !on.length;
@@ -1023,9 +948,9 @@
     if (k == null) return;
     if (e.target.checked) off.delete(k); else off.add(k);
     // 목록을 다시 그리지 않고 합계만 변경 (누른 칸 유지)
-    const list = items(), on = picked();
-    $('#ckAll').checked = on.length === list.length;
-    $('#ckTxt').textContent = `전체선택 (${on.length}/${list.length})`;
+    const open = openItems(), on = picked();
+    $('#ckAll').checked = on.length === open.length;
+    $('#ckTxt').textContent = `전체선택 (${on.length}/${open.length})`;
     $('#rmSel').disabled = $('#toWho').disabled = !on.length;
     $('#cartSum').textContent = won(sum(on));
   });
@@ -1037,6 +962,7 @@
   function removeItems(list, msg) {
     if (!list.length || !confirm(msg)) return;
     list.forEach(p => { delete cart[p.key]; off.delete(p.key); });
+    reqs = reqs.filter(r => !list.some(p => p.key === r.key));
     saveCart();
     render();
     renderCart();
@@ -1044,15 +970,14 @@
   $('#rmSel').onclick = () => { const l = picked(); removeItems(l, `선택한 상품 ${l.length}개를 삭제할까요?`); };
   $('#rmAll').onclick = () => removeItems(items(), '담은 상품을 모두 삭제할까요?');
   $('#cartList').addEventListener('click', e => {
-    const b = e.target.closest('[data-rm],[data-rmreq],[data-inc],[data-dec]');
+    const b = e.target.closest('[data-rm],[data-inc],[data-dec]');
     if (!b) return;
     if (b.dataset.inc) {
       const it = items().find(x => x.key === b.dataset.inc);
       if (it && it.qty < it.max) cart[b.dataset.inc] += 1;
     }
     else if (b.dataset.dec) cart[b.dataset.dec] = Math.max(cart[b.dataset.dec] - 1, 1);
-    else if (b.dataset.rm) delete cart[b.dataset.rm];
-    else reqs = reqs.filter(r => r.key !== b.dataset.rmreq);
+    else delete cart[b.dataset.rm];
     saveCart();
     render();
     renderCart();
@@ -1063,7 +988,7 @@
     renderCart();
     show('cart', false);
     dlg.showModal();
-    if (GB_PAGE && document.activeElement) document.activeElement.blur();  // 열자마자 체크칸에 테두리가 생기지 않게
+    if (document.activeElement) document.activeElement.blur();  // 열자마자 체크칸에 테두리가 생기지 않게
   }
   $('#orderBtn').onclick = openOrder;
   $('#toWho').onclick = () => show('who');
@@ -1183,6 +1108,13 @@
   const fullAddr = () => [v('#fAddr'), v('#fDetail')].filter(Boolean).join(' ');
 
   // 12/27 공구 주문 확인·완료: 상품별 사진(라벨 사진 우선, 자르지 않음) + 컬러 번호·사이즈·수량 크게. 같은 상품은 사진 1번만
+  // 12/30 배송 방법별 묶음(바로배송·해외배송). 둘 다 있으면 묶음마다 소계
+  const SHIP_Q = '입금 후 1~2일 이내 발송 (영업일 기준)', SHIP_O = '해외배송 2~4주 소요';
+  function bigGroups(list) {
+    const q = list.filter(p => p.quick), o = list.filter(p => !p.quick), both = q.length && o.length;
+    return [[q, `바로배송 <small>${SHIP_Q}</small>`], [o, SHIP_O]].filter(([l]) => l.length).map(([l, t]) =>
+      `<li class="shipg"><b>${t}</b>${both ? `<span>${won(sum(l))}</span>` : ''}</li>${bigItems(l)}`).join('');
+  }
   function bigItems(list) {
     const groups = [];
     list.forEach(p => {
@@ -1197,11 +1129,20 @@
     }).join('');
   }
 
+  // 12/30 확인한 내역과 보내는 내역이 다르면(품절·접수 종료·가격 변경) 전송하지 않고 다시 확인
+  let reviewKey = '';
+  const keyOfList = list => list.map(p => [p.key, p.qty, p.price].join(':')).join(',');
+  function reReview(msg) {
+    if (picked().length) openReview(); else { renderCart(); show('cart', false); return toast(msg); }
+    history.pop();  // 같은 화면을 다시 연 것이므로 이전 단계 기록은 1번만
+    $('#sendErr').textContent = msg;
+  }
   function openReview() {
     const err = $('#sendErr');
     err.textContent = '';
     const list = picked();
     if (!list.length) return (err.textContent = '담은 상품이 없습니다');
+    reviewKey = keyOfList(list);
     const addr = st.needAddr ? `(${v('#fZip')}) ${fullAddr()}` : `${st.found.zipcode} ${st.found.address}`;
     const rows = [
       ['주문자', v('#fName')],
@@ -1212,11 +1153,10 @@
       ['입금자명', v('#fDep')],
     ];
     $('#reviewInfo').innerHTML = rows.map(([k, val]) => `<div><dt>${k}</dt><dd${k === '입금자명' ? ' id="depVal"' : ''}>${esc(val)}</dd></div>`).join('');
-    $('#reviewList').innerHTML = GB_PAGE ? bigItems(list) : list.map(p => `<li><span class="name">${itemName(p)}${p.qty > 1 ? ` × ${p.qty}` : ''}</span><b>${won(p.price * p.qty)}</b></li>`).join('');
+    $('#reviewList').innerHTML = bigGroups(list);
     $('#reviewSum').textContent = won(sum(list));
-    $('#reviewSumLbl').textContent = gbReserve() ? '공구 확정 후 입금하실 금액' : '입금하실 금액';  // 12/21
-    $('#reviewGb').hidden = !list.some(p => !p.req && (products.find(x => x.id === p.id) || {}).ptype === '공구');  // 12/19 공구 배송 안내
-    const colored = GB_PAGE ? list.filter(p => p.color) : [];
+    $('#reviewGb').hidden = !(list.some(p => p.quick) && list.some(p => !p.quick));  // 섞어 담은 주문만
+    const colored = list.filter(p => p.color);
     $('#matchBox').hidden = !colored.length;
     $('#matchTxt').textContent = colored.length && colored.every(p => p.labels.length && isNum(p.color)) ? '사진의 번호와 주문한 번호가 같습니다' : '주문한 컬러·사이즈·수량이 맞습니다';
     $('#fMatch').checked = false;
@@ -1243,11 +1183,12 @@
       $('#depFields').hidden = false; $('#depToggle').hidden = true;
       return ($('#sendErr').textContent = '입금자명을 입력해 주세요');
     }
+    if (keyOfList(picked()) !== reviewKey) return reReview('담은 상품이 바뀌었습니다. 금액을 다시 확인해 주세요');
     btn.disabled = true;
     let buyer = null;
     if (st.needAddr) buyer = { zipcode: v('#fZip'), address: fullAddr() };
     if (st.needCC) buyer = { ...(buyer || {}), customs_code: v('#fCC') };
-    const lines = picked().filter(p => !p.req);
+    const all = picked(), lines = all.filter(p => !p.req), asked = all.filter(p => p.req);
     try {
       const res = await api.submitOrder({
         p_name: v('#fName'),
@@ -1256,18 +1197,22 @@
         p_depositor: v('#fDep'),
         p_items: lines.map(p => ({ id: p.id, qty: p.qty, size: p.size || null, color: p.color || null })),
         p_buyer: buyer,
-        p_requests: reqs.map(r => ({ name: r.name, price: r.price })),
+        p_requests: asked.map(r => ({ name: r.name, price: r.price })),
         p_agree_ver: notice.ver,
       });
-      const sent = [...new Map(lines.map(p => [p.id, products.find(x => x.id === p.id).name]))];  // [[상품ID, 이름]]
+      const sent = [...new Map(lines.map(p => [p.id, p.base]))];  // [[상품ID, 이름]]
       lastLines = lines;
-      if (GB_PAGE) store.set('track', { n: v('#fName'), p: v('#fPhone') });  // 12/28 이 휴대폰의 주문조회 자동 입력
-      if (GB_PAGE) lines.forEach(p => { delete cart[p.key]; }); else cart = {};  // 체크 해제한 상품은 장바구니에 남김
-      reqs = [];
+      if (lines.some(p => p.gb)) store.set('track', { n: v('#fName'), p: v('#fPhone') });  // 12/28 이 휴대폰의 주문조회 자동 입력
+      lines.forEach(p => { delete cart[p.key]; });  // 체크 해제한 상품은 장바구니에 남김
+      reqs = reqs.filter(r => !asked.some(p => p.key === r.key));
       saveCart();
-      await refresh();  // 12/21 이 주문으로 목표 도달했는지 반영 후 완료 화면
+      await refresh();
       showDone(res, sent);
     } catch (e) {
+      if (/접수 시간이 아닙니다/.test(e.message)) {  // 작성 중 라이브 접수 종료: 라이브 상품만 빼고 다시 확인
+        await refresh();
+        return reReview('라이브 접수가 끝나 라이브 상품을 제외했습니다. 금액을 다시 확인해 주세요');
+      }
       $('#sendErr').textContent = '전송 실패: ' + e.message;
       if (/주문 안내가 변경/.test(e.message)) { $('#noticeBox').open = true; refresh(); }
     } finally {
@@ -1292,17 +1237,18 @@
     const sold = res.sold_out || [];
     const ordered = new Set(res.orders.map(o => o.product_id));
     const missing = sent.filter(([id, name]) => !ordered.has(id) && !sold.includes(name)).length;
-    const gbDone = GB_PAGE ? res.orders.map(o => {
+    const done = res.orders.map(o => {
       const l = lastLines.find(x => x.id === o.product_id && x.raw === o.product_name) || lastLines.find(x => x.id === o.product_id && (x.size || '') === (o.size || '')) || {};
-      return { id: o.product_id, base: o.product_name, labels: [], ...l, price: o.amount / o.qty, qty: o.qty, no: o.order_no };
-    }) : [];
-    $('#doneCap').hidden = !gbDone.length;
-    $('#doneTrack').hidden = !GB_PAGE;
+      return { base: o.product_name, labels: [], ...l, id: o.product_id ?? o.order_no, price: o.amount / o.qty, qty: o.qty, no: o.order_no };
+    });
+    $('#doneCap').hidden = !done.length;
+    $('#doneTrack').hidden = false;
+    $('#doneTrack a').hidden = !done.some(p => p.gb);  // 12/30 주문조회 = 공구·shop01만
     $('#doneCs').href = C.CS_URL;
     $('#doneInfo').innerHTML = `
       ${res.bundle_no ? `<p>묶음번호 <b>${esc(res.bundle_no)}</b></p>` : ''}
-      ${gbDone.length ? `<p class="note">접수일시 ${kstTxt(nowMs())}</p>` : ''}
-      <ul class="list">${gbDone.length ? bigItems(gbDone) : res.orders.map(o => `<li><span class="name">${esc(o.product_name)}${o.qty > 1 ? ` × ${o.qty}` : ''}<br><span class="pid">주문번호 ${esc(o.order_no)}</span></span><b>${won(o.amount)}</b></li>`).join('')}</ul>
+      ${done.length ? `<p class="note">접수일시 ${kstTxt(nowMs())}</p>` : ''}
+      <ul class="list">${bigGroups(done)}</ul>
       ${sold.length ? `<p class="err">품절로 제외: ${sold.map(esc).join(', ')}</p>` : ''}
       ${missing > 0 ? `<p class="err">판매 종료된 상품 ${missing}개는 제외되었습니다.</p>` : ''}`;
     $('#bankName').textContent = `${C.BANK.name} · 예금주 ${C.BANK.holder}`;
@@ -1310,14 +1256,8 @@
     $('#doneSum').textContent = won(res.total);
     $('#copySum').dataset.v = String(res.total);
     $('#doneDep').textContent = `입금자명: ${res.depositor}`;
-    // 12/21 공구 목표: 미확정 = 예약접수(계좌 숨김), 확정 = 다음날 23:59까지 입금
-    const g = gbGroup(res.orders.map(o => o.product_id)), rsv = !!g && !g.confirmed;
-    $('#doneTitle').textContent = rsv ? '예약 접수되었습니다' : '주문서가 접수되었습니다';
-    $('#doneBank').hidden = rsv;
-    $('#doneGb').hidden = !g;
-    $('#doneGb').textContent = !g ? '' : rsv ? `목표 ${g.target}개가 모이면 공구가 확정되고 입금 안내를 드립니다. 지금은 입금하지 마세요.`
-      : `공구 확정 · ${dueTxt()}까지 입금해 주세요. 기한이 지나면 자동 취소됩니다.`;
-    $('#doneShip').hidden = rsv;
+    const quick = done.some(p => p.quick), sea = done.some(p => !p.quick);
+    $('#doneShip').innerHTML = [quick && '바로배송: ' + SHIP_Q, sea && SHIP_O, quick && sea && '배송 방법이 달라 상품이 따로 도착합니다'].filter(Boolean).join('<br>');
     history = [];
     const sd = $('#s-done');
     sd.querySelector('.thx')?.remove();
