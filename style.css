@@ -1334,7 +1334,6 @@ body.s01 .gcats button { color: #6B6B75; }
 body.s01 .gcats button.on { color: #3A3A42; border-bottom-color: #00CFCF; }
 .s01b { position: absolute; left: 0; bottom: 0; padding: 3px 7px; background: #3A3A42; color: #fff; font-size: 12px; line-height: 1.4; }
 .s01b.today { background: #D43F33; }
-body.s01 .dt-pin b.code { color: #6B6B75; font-size: 12px; }
 body.s01 .s01line { flex: 0 0 100%; display: flex; justify-content: space-between; gap: 8px; }
 body.s01 .s01line small { flex: none; white-space: nowrap; font-size: 12px; line-height: 1.6; }
 body.s01 .s01line #dtShip { margin-left: auto; }
@@ -1344,3 +1343,37 @@ body.s01 .s01line #s01Due.today { color: #D43F33; }
 .s01act { display: flex; margin-left: auto; }
 .s01act button { min-height: 44px; padding: 0 8px; border: 0; background: none; color: #3A3A42; font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .s01info .memo { margin-top: 12px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+/* 12/31-2 shop01: [탭 …… 정렬 ▾] 한 줄 고정 · 옵션 안내 팝업 */
+body.s01 .s01row { position: sticky; top: 0; z-index: 5; display: flex; align-items: stretch; background: var(--card); border-bottom: 1px solid var(--line); }
+body.s01 .s01row:not(:has(> :not([hidden]))) { display: none; }
+body.s01 .s01row .gcats { position: static; flex: 1; min-width: 0; border-bottom: 0; }
+.s01sort { position: relative; flex: none; display: flex; align-items: center; gap: 5px; min-height: 40px; margin: 0 0 0 auto; padding: 0 8px 0 12px; color: #3A3A42; font-size: 13px; font-weight: 400; white-space: nowrap; }
+.s01sort[hidden] { display: none; }
+.s01sort::after { content: ""; width: 6px; height: 6px; margin-top: -4px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.s01sort select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.s01sort:has(select:focus-visible) { outline: 2px solid #00CFCF; outline-offset: -2px; }
+body.s01 .dt-pin b:empty { min-height: 1.4em; }
+#s01NoteDlg { width: min(380px, calc(100vw - 32px)); height: fit-content; min-height: 0; max-height: 84dvh; margin: auto; padding: 0; border: 0; border-radius: 12px; background: #fff; color: #3A3A42; overflow: hidden; }
+#s01NoteDlg[open] { display: flex; flex-direction: column; }
+#s01NoteDlg::backdrop { background: rgba(0, 0, 0, .45); }
+#s01NoteDlg h3 { flex: none; margin: 0; padding: 18px 16px 8px; font-size: 17px; font-weight: 700; }
+#s01NoteDlg .nb { flex: 0 1 auto; min-height: 0; padding: 0 16px; overflow-y: auto; }
+#s01NoteDlg p { margin: 0; font-size: 14px; line-height: 1.6; }
+#s01NoteDlg .sm { color: #6B6B75; font-size: 13px; }
+#s01NoteDlg ul { margin: 12px 0; padding: 0; list-style: none; border-top: 1px solid #E4E4E8; }
+#s01NoteDlg li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #E4E4E8; }
+#s01NoteDlg li img { flex: none; width: 72px; height: 72px; object-fit: cover; }
+#s01NoteDlg li div { min-width: 0; font-size: 13px; line-height: 1.55; }
+#s01NoteDlg li b { display: block; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+#s01NoteDlg li span { display: block; color: #6B6B75; }
+#s01NoteDlg .actions { flex: none; display: flex; gap: 8px; margin: 0; padding: 14px 16px 16px; }
+#s01NoteDlg .actions .btn { flex: 1; min-width: 0; min-height: 48px; padding: 0 4px; font-size: 14px; white-space: nowrap; }
+#s01NoteDlg .actions .btn.primary { flex: 2; }
+/* 12/31-2 관리자 전환 버튼 (라이브주문·shop01 두 화면 공통) */
+.adsw { display: flex; flex: none; margin: 0; font-size: 14px; }
+.adsw > * { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border: 1px solid #C9C9D0; background: #fff; color: #3A3A42; font-weight: 500; text-decoration: none; white-space: nowrap; }
+.adsw > :first-child { border-radius: 8px 0 0 8px; }
+.adsw > :last-child { margin-left: -1px; border-radius: 0 8px 8px 0; }
+.adsw > [aria-current] { border-color: #3A3A42; background: #3A3A42; color: #fff; }
+body.admin .top .adsw { font-size: 14px; }
+body.admin .top .btn { white-space: nowrap; }

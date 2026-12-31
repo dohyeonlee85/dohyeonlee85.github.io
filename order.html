@@ -90,10 +90,11 @@ li.x strong { flex: none; font-weight: 600; }
   $('#again').onclick = form;
 
   function row(o) {
+    const s01 = /^\[shop01\] /.test(o.name);
     o.name = o.name.replace(/^\[shop01\] /, '');  // 12/29 주문시트용 표시는 구매자에게 숨김
-    const opt = [o.size, /^\d+$/.test(o.color || '') ? '컬러 ' + o.color : o.color].filter(Boolean);
+    const opt = [s01 && o.size === '프리사이즈' ? '' : o.size, /^\d+$/.test(o.color || '') ? '컬러 ' + o.color : s01 && o.color === '사진컬러' ? '' : o.color].filter(Boolean);  // 12/31 관리자가 적지 않은 옵션은 숨김
     const tail = ' (' + [o.size, o.color].filter(Boolean).join('/') + ')';  // 주문 상품명 끝의 옵션 표기는 아래 줄로
-    const name = opt.length && o.name.endsWith(tail) ? o.name.slice(0, -tail.length) : o.name;
+    const name = (o.size || o.color) && o.name.endsWith(tail) ? o.name.slice(0, -tail.length) : o.name;
     const head = `<div><div class="nm">${esc(name)}</div><div class="op">${esc([...opt, o.qty + '개'].join(' · '))}</div></div>`;
     if (o.cancelled) return `<li class="x">${head}<strong>주문취소</strong></li>`;
     return `<li>${head}<div class="st" role="img" aria-label="현재 단계: ${STEPS[o.step]}">${STEPS.map((s, i) => `<span class="${i <= o.step ? 'd' : ''}${i === o.step ? ' now' : ''}">${s}</span>`).join('')}</div>`
