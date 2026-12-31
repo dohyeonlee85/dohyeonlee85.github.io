@@ -793,7 +793,9 @@
     if (!box) { $('#dtDetails').insertAdjacentHTML('afterend', '<section id="dtInfoTb" class="s01info"></section>'); box = $('#dtInfoTb'); }
     const zs = dimsOf(p), ls = [...new Set(zs.flatMap(z => z.dim.map(d => d[0])))];
     const rows = [colorsOf(p).length && !noColor(p) && ['컬러', colorsOf(p).map(colorTxt).join(', ')], hasSizes(p) && !noSize(p) && ['사이즈', p.sizes.map(z => z.size).join(', ')]].filter(Boolean);
-    const memo = String(p.s01_memo || '').trim();  // 표로 바꾸지 못한 글자 = 그대로 표시
+    const isMat = /^(소재|겉감|안감|배색|충전재): (.+)$/, ml = String(p.s01_memo || '').split('\n').map(x => x.trim()).filter(Boolean);
+    ml.forEach(x => { const m = x.match(isMat); if (m) rows.push([m[1], m[2]]); });  // 12/31 소재 = 상품 정보 줄
+    const memo = ml.filter(x => !isMat.test(x)).join('\n');  // 표로 바꾸지 못한 글자 = 그대로 표시
     box.hidden = !rows.length && !memo;
     box.innerHTML = '<h3>상품 정보</h3><dl>' + rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>'
       + (zs.length ? `<div class="tw"><table><caption>실측 사이즈 (단위 cm)</caption><tr><th scope="col">사이즈</th>${ls.map(l => `<th scope="col">${esc(l)}</th>`).join('')}</tr>${zs.map(z =>
