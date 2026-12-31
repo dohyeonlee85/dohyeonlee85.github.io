@@ -1326,3 +1326,21 @@ body.lp .dt-pin b { flex: 1 1 0; }
 .shipg span { flex: none; font-size: 14px; color: var(--muted); }
 body.lp .dt-pin { padding-bottom: 8px; }
 body.lp .dt-opts { padding-top: 0; }
+/* 12/31 shop01: 헤더는 스크롤하면 올라가고 탭만 고정 · SHOP 옆 GIF · 마감 표시 · 문의·공유 */
+body.s01 .top { position: static; }
+body.s01 .hd-icons { height: 36px; }
+body.s01 .hd-gif { width: 36px; height: 36px; object-fit: contain; mix-blend-mode: multiply; }  /* 흰 바탕이 헤더 회색과 섞임 */
+body.s01 .gcats button { color: #6B6B75; }
+body.s01 .gcats button.on { color: #3A3A42; border-bottom-color: #00CFCF; }
+.s01b { position: absolute; left: 0; bottom: 0; padding: 3px 7px; background: #3A3A42; color: #fff; font-size: 12px; line-height: 1.4; }
+.s01b.today { background: #D43F33; }
+body.s01 .dt-pin b.code { color: #6B6B75; font-size: 12px; }
+body.s01 .s01line { flex: 0 0 100%; display: flex; justify-content: space-between; gap: 8px; }
+body.s01 .s01line small { flex: none; white-space: nowrap; font-size: 12px; line-height: 1.6; }
+body.s01 .s01line #dtShip { margin-left: auto; }
+body.s01 .s01line #s01Due { color: #3A3A42; font-weight: 700; font-variant-numeric: tabular-nums; }
+body.s01 .s01line #s01Due[hidden] { display: none; }
+body.s01 .s01line #s01Due.today { color: #D43F33; }
+.s01act { display: flex; margin-left: auto; }
+.s01act button { min-height: 44px; padding: 0 8px; border: 0; background: none; color: #3A3A42; font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.s01info .memo { margin-top: 12px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }

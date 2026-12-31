@@ -13,7 +13,7 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <link rel="preconnect" href="https://whoxllbbtghrgtdrlysl.supabase.co" crossorigin>
-<script src="config.js?v=261230b"></script>
+<script src="config.js?v=261231"></script>
 <script>
 // 화면 파일을 받는 동안 상품 목록 미리 요청
 (function (C) {
@@ -22,14 +22,14 @@
 })(window.APP_CONFIG);
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="style.css?v=261230b">
-<!-- 12/16 상품 사진 저장 방지: 우클릭·드래그·길게 누르기 (사진만, 글자 복사는 그대로) -->
+<link rel="stylesheet" href="style.css?v=261231">
+<!-- 12/16 상품 사진 저장 방지: 우클릭·드래그·길게 누르기 (12/31 우클릭은 페이지 전체, 입력 칸만 제외) -->
 <style>img{-webkit-touch-callout:none;-webkit-user-drag:none;-webkit-user-select:none;user-select:none}</style>
-<script>['contextmenu','dragstart'].forEach(t=>document.addEventListener(t,e=>{if(e.target.closest&&e.target.closest('img'))e.preventDefault()}));</script>
+<script>['contextmenu','dragstart'].forEach(t=>document.addEventListener(t,e=>{if(e.target.closest&&!e.target.closest('input,textarea'))e.preventDefault()}));</script>
 </head>
 <body class="shop lp">
 <header class="top">
-  <h1 id="shopName">shop01</h1>
+  <h1 id="shopName">SHOP</h1>
   <div id="hdIcons" class="hd-icons" aria-hidden="true" hidden></div><!-- 12/28 공구: 고양이·가랜드·풍선 무작위 배열 -->
   <img id="liveImg" class="live-img" data-src="badges/live.webp" alt="라이브 진행 중" width="40" height="40" decoding="async" hidden>
   <a class="tracklink" id="trackLink" href="/order" hidden><span>주문조회</span></a><!-- 12/28 공구 -->
@@ -37,7 +37,7 @@
 <nav id="ptabs" class="ptabs" aria-label="판매 구분" hidden></nav><!-- 12/30 라이브·바로배송·공구 -->
 <nav id="gbCats" class="gcats" aria-label="카테고리" hidden></nav><!-- 12/28 공구 카테고리 (관리자가 적은 이름) -->
 
-<div id="sortBar" class="sortbar" role="group" aria-label="정렬" hidden><button type="button" data-sort="new" class="on">최신순</button><button type="button" data-sort="low">최저가순</button><button type="button" data-sort="high">최고가순</button></div><!-- 12/29 shop01 -->
+<div id="sortBar" class="sortbar" role="group" aria-label="정렬" hidden><button type="button" data-sort="new" class="on">최신순</button><button type="button" data-sort="due">마감임박순</button><button type="button" data-sort="low">최저가순</button><button type="button" data-sort="high">최고가순</button></div><!-- 12/29 shop01 -->
 <main>
   <p class="hint" id="hint" hidden><img class="ic" src="img/open.webp" alt="" loading="lazy"><span id="hintTxt">방송에서 소개된 상품이 실시간으로 올라옵니다. 원하는 상품 주문서를 보내 주세요.</span></p>
   <button class="btn reqbtn" id="reqOpen" hidden>찾는 상품이 없나요? <b>직접 요청하기</b></button>
@@ -232,8 +232,8 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="api.js?v=261230b"></script>
-<script src="app.js?v=261230b"></script>
+<script src="api.js?v=261231"></script>
+<script src="app.js?v=261231"></script>
 <!-- 기존 shop01 방문 통계 (화면이 다 뜬 뒤 로드) -->
 <script>
 window.dataLayer = window.dataLayer || [];
