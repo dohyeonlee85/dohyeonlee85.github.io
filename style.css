@@ -1377,3 +1377,48 @@ body.s01 .dt-pin b:empty { min-height: 1.4em; }
 .adsw > [aria-current] { border-color: #3A3A42; background: #3A3A42; color: #fff; }
 body.admin .top .adsw { font-size: 14px; }
 body.admin .top .btn { white-space: nowrap; }
+
+/* ═══ 12/31-5 shop01: 하단 1줄 + 옵션 창 · 주문 확인·완료 간소화 (shop01만) ═══ */
+body.s01 .lpfoot, body.s01 #dtDue { display: none !important; }
+.s01head, .s01bar, .s01dim { display: none; }
+.s01sheet { display: contents; }
+.s01sh { display: none; }
+body.s01 .s01line { flex-wrap: wrap; gap: 0 8px; }
+body.s01 .s01line #dtShip { margin-left: 0; }
+body.s01 .dt-bar #dtAdd:not([hidden]) { flex: 0 0 104px; font-size: 16px; }
+.s01added { position: absolute; left: 50%; bottom: 88px; z-index: 8; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 24px); padding: 4px 4px 4px 16px; border-radius: 8px; background: #3A3A42; color: #fff; font-size: 14px; transform: translateX(-50%); }
+.s01added[hidden] { display: none; }
+.s01added button { min-height: 44px; padding: 0 12px; border: 0; background: none; color: #fff; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+@media (max-width: 1023.98px) {
+  body.s01 .dt-pin { display: none; }
+  body.s01 #detail { position: fixed; }
+  .s01head { display: block; order: 1; padding: 14px 12px 16px; background: #fff; color: #3A3A42; font-size: 14px; }
+  .s01head span { display: block; overflow-wrap: anywhere; }
+  .s01head strong { display: block; margin: 2px 0 6px; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .s01head strong:empty, .s01head span:empty, .s01head small:empty { display: none; }
+  .s01head small { display: block; color: #6B6B75; font-size: 13px; line-height: 1.6; }
+  .s01head small.s01due { color: #3A3A42; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .s01head small.s01due.today { color: #D43F33; }
+  .s01bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid #E4E4E8; background: #fff; color: #3A3A42; }
+  .s01bar strong { flex: 1; min-width: 0; font-size: 18px; font-variant-numeric: tabular-nums; }
+  body.s01 #detail .s01bar .btn { min-height: 48px; padding: 0 16px; border-radius: 8px; font-size: 16px; }
+  body.s01 #detail .s01bar .btn.primary { flex: 0 1 190px; }
+  body.s01 #detail .s01bar #s01Add:not([hidden]) + .primary { flex-basis: 130px; }
+  body.s01 #detail.opt .s01dim { display: block; position: absolute; inset: 0; z-index: 6; background: rgba(0, 0, 0, .45); }
+  .s01sheet { display: none; }
+  body.s01 #detail.opt .s01sheet { display: flex; flex-direction: column; position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; max-height: 60vh; max-height: 60dvh; border-radius: 12px 12px 0 0; background: #fff; color: #3A3A42; overflow: hidden; }
+  .s01sh { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 0 12px; }
+  .s01sh strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .s01sh button { width: 44px; height: 44px; padding: 0; border: 0; background: none; color: #3A3A42; font-size: 24px; line-height: 1; cursor: pointer; }
+  body.s01 .s01sheet .dt-opts { flex: 0 1 auto; min-height: 0; max-height: none; border-top: 0; }
+  body.s01 .s01sheet .dt-bar { padding-top: 8px; }
+}
+body.s01 .list li.s01r { align-items: center; gap: 10px; }
+.s01r img { flex: none; width: 56px; height: 56px; object-fit: cover; }
+.s01r div { flex: 1; min-width: 0; }
+.s01r div span { display: block; overflow: hidden; color: #6B6B75; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.s01r > b { flex: none; font-variant-numeric: tabular-nums; }
+.s01ret { margin: 8px 0; font-size: 13px; color: #3A3A42; }
+body.s01 #s-done .actions a { text-align: center; text-decoration: none; }
+body.s01 #doneSum { font-size: 20px; }
+body.s01 #doneShip { margin: 12px 0 0; }

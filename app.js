@@ -697,14 +697,17 @@
   let dt = null;  // 보고 있는 상품
   let dtSize = '';
   let dtColor = '';
+  let dtEnd = false;  // 12/31-5 shop01: 보고 있는 동안 판매 종료 → 화면 유지, 버튼만 '판매 종료'
   function openDetail(p) {
     dt = p;
     dtSize = '';  // 옵션은 항상 구매자가 직접 선택
     dtColor = '';
+    dtEnd = false;
+    if (S01) s01Sheet(false);
     s01One();
     // 대표 사진 아래 세부 사진 세로로 (상세를 열 때만 불러옴)
     const ph = photosOf(p);
-    $('#dtMedia').innerHTML = (ph.length > 1
+    $('#dtMedia').innerHTML = (ph.length > 1 && !S01  // 12/31-5 shop01: 위 = 대표 1장, 나머지는 아래로만
       ? `<div class="gwrap"><div class="gslide">${ph.map((u, i) => `<img src="${esc(u)}" alt="${esc(showName(p))} ${i + 1}"${i ? ' loading="lazy"' : ''}>`).join('')}</div>`
         + `<span class="gdots" id="gCnt" aria-hidden="true">${ph.map((u, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</span></div>`
       : ph.length ? `<img src="${esc(ph[0])}" alt="${esc(showName(p))}">` : `<div class="noimg">${esc(showName(p))}</div>`)
@@ -792,14 +795,14 @@
     let box = $('#dtInfoTb');
     if (!box) { $('#dtDetails').insertAdjacentHTML('afterend', '<section id="dtInfoTb" class="s01info"></section>'); box = $('#dtInfoTb'); }
     const zs = dimsOf(p), ls = [...new Set(zs.flatMap(z => z.dim.map(d => d[0])))];
-    const rows = [colorsOf(p).length && !noColor(p) && ['컬러', colorsOf(p).map(colorTxt).join(', ')], hasSizes(p) && !noSize(p) && ['사이즈', p.sizes.map(z => z.size).join(', ')]].filter(Boolean);
+    const rows = !s01Opts(p) && hasSizes(p) && !noSize(p) ? [['사이즈', p.sizes[0].size]] : [];  // 12/31-5 컬러·사이즈는 주문하기 창에만 (고를 것이 없는 상품만 표시)
     const isMat = /^(소재|겉감|안감|배색|충전재): (.+)$/, ml = String(p.s01_memo || '').split('\n').map(x => x.trim()).filter(Boolean);
     ml.forEach(x => { const m = x.match(isMat); if (m) rows.push([m[1], m[2]]); });  // 12/31 소재 = 상품 정보 줄
     const memo = ml.filter(x => !isMat.test(x)).join('\n');  // 표로 바꾸지 못한 글자 = 그대로 표시
     box.hidden = !rows.length && !memo;
     box.innerHTML = '<h3>상품 정보</h3><dl>' + rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>'
       + (zs.length ? `<div class="tw"><table><caption>실측 사이즈 (단위 cm)</caption><tr><th scope="col">사이즈</th>${ls.map(l => `<th scope="col">${esc(l)}</th>`).join('')}</tr>${zs.map(z =>
-        `<tr><th scope="row">${esc(z.size)}</th>${ls.map(l => `<td>${esc((z.dim.find(d => d[0] === l) || [])[1] || '-')}</td>`).join('')}</tr>`).join('')}</table></div><p>측정 방법에 따라 1~2cm 오차가 있을 수 있습니다</p>` : '')
+        `<tr><th scope="row">${esc(z.size)}</th>${ls.map(l => `<td>${esc((z.dim.find(d => d[0] === l) || [])[1] || '-')}</td>`).join('')}</tr>`).join('')}</table></div><p>측정 방법에 따라 1~2cm 내외 오차가 있을 수 있습니다</p>` : '')
       + (memo ? `<div class="memo">${esc(memo)}</div>` : '');
   }
   function renderDetail() {
@@ -810,17 +813,17 @@
     renderGbBox(p);
     $('#dtSizeSec').hidden = !hasSizes(p) || noSize(p);
     const dz = dimsOf(p), dOn = dz.find(z => z.size === dtSize);
-    $('#dtDim').hidden = !dOn;
+    $('#dtDim').hidden = S01 || !dOn;
     $('#dtDim').textContent = !dOn ? '' : S01 ? [dtSize, ...dOn.dim.map(d => d.join(' '))].join(' · ') + 'cm' : dOn.dim.map(d => d.join(' ')).join(' · ') + ' cm';
-    $('#dtSizes').innerHTML = hasSizes(p) ? p.sizes.map(z => `<button class="btn chip${z.size === dtSize ? ' on' : ''}" data-size="${esc(z.size)}"${noCombo(p, z.size, dtColor) ? ' disabled' : ''}>${esc(z.size)}${same ? '' : `<small>${won(sizePrice(p, z.size))}</small>`}</button>`).join('') + (dz.length ? '<button type="button" class="lbtn" data-szt>사이즈표</button>' : '') : '';
+    $('#dtSizes').innerHTML = hasSizes(p) ? p.sizes.map(z => `<button class="btn chip${z.size === dtSize ? ' on' : ''}" data-size="${esc(z.size)}"${noCombo(p, z.size, dtColor) ? ' disabled' : ''}>${esc(z.size)}${same ? '' : `<small>${won(sizePrice(p, z.size))}</small>`}</button>`).join('') + (dz.length && !S01 ? '<button type="button" class="lbtn" data-szt>사이즈표</button>' : '') : '';
     $('#dtColorSec').hidden = !colorsOf(p).length || noColor(p);
     $('#dtColors').innerHTML = colorsOf(p).map(c => `<button class="btn chip${c === dtColor ? ' on' : ''}" data-color="${esc(c)}"${hasSizes(p) && p.sizes.every(z => noCombo(p, z.size, c)) ? ' disabled' : ''}>${esc(colorTxt(c))}</button>`).join('') + labelsOf(p).map((u, i, a) => `<button type="button" class="lbtn" data-lb="${i}" aria-label="컬러표 사진 크게 보기">컬러표${a.length > 1 ? i + 1 : ''}</button>`).join('');
     if (S01 && hasSizes(p) && p.sizes.length === 1) $('#dtSizes .chip').outerHTML = `<span class="one">${esc(dtSize)}</span>`;
     const sel = [hasSizes(p) && !noSize(p) ? dtSize || '사이즈 미선택' : '', colorsOf(p).length && !noColor(p) ? colorTxt(dtColor) || '컬러 미선택' : ''].filter(Boolean);
     $('#dtSel').hidden = !sel.length;
     $('#dtSel').textContent = '선택: ' + sel.join(' / ');
-    const out = soldOut(p);
-    $('#dtSold').hidden = !out;
+    const out = soldOut(p) || dtEnd;
+    $('#dtSold').hidden = !soldOut(p);
     $('#dtAdd').disabled = out;
     $('#dtAdd').hidden = askPrice(p);
     $('#dtOrder').disabled = out;
@@ -829,7 +832,8 @@
     // 12/29 옵션을 모두 고르기 전 = 연회색 버튼 (누르면 고를 칸 안내)
     const need = !out && !askPrice(p) && ((hasSizes(p) && !dtSize) || (colorsOf(p).length > 0 && !dtColor));
     $('#dtOrder').classList.toggle('wait', need);
-    $('#dtOrder').textContent = out ? '품절' : askPrice(p) ? '문의하기' : need ? (colorsOf(p).length && !dtColor ? '컬러를 선택해 주세요' : '사이즈를 선택해 주세요') : '주문하기';
+    $('#dtOrder').textContent = dtEnd ? '판매 종료' : out ? '품절' : askPrice(p) ? '문의하기' : need ? (colorsOf(p).length && !dtColor ? '컬러를 선택해 주세요' : '사이즈를 선택해 주세요') : '주문하기';
+    if (S01) s01Bar(p, out);
   }
   // 12/19 공구 정보 박스 3줄: 공구가 / 기간(+남은 시간) / 배송
   function renderGbBox(p) {
@@ -851,16 +855,55 @@
     $('#s01Due').hidden = !due;
     $('#s01Due').classList.toggle('today', !!due && !!due.today);
     if (due && $('#s01Due').textContent !== due.txt) $('#s01Due').textContent = due.txt;
+    const h = `<small class="s01due${due && due.today ? ' today' : ''}">${dtEnd ? '판매 종료' : due ? esc(due.txt) : ''}</small><small>${SHIP_O} · ${CC_TXT}</small>`;
+    if ($('#s01HeadLine').innerHTML !== h) $('#s01HeadLine').innerHTML = h;
+  }
+  // 12/31-5 shop01 휴대폰: 하단 = 가격 + [주문하기] 1줄, 옵션은 누를 때 올라오는 창. PC(1024px 이상)는 오른쪽 고정 그대로
+  const CC_TXT = '첫 주문 시 통관부호 필요';
+  const s01Opts = p => (colorsOf(p).length > 0 && !noColor(p)) || (hasSizes(p) && p.sizes.length > 1);  // 고를 옵션이 있는 상품
+  function s01Bar(p, out) {
+    const ask = askPrice(p), opt = s01Opts(p), price = $('#dtPinPrice').textContent;
+    $('#s01HeadName').textContent = showName(p); $('#s01HeadPrice').textContent = priceLabel(p);
+    $('#s01Price').textContent = $('#s01ShPrice').textContent = price;
+    $('#s01Add').hidden = opt || ask || out;
+    $('#s01Open').disabled = out;
+    $('#s01Open').textContent = dtEnd ? '판매 종료' : out ? '품절' : ask ? '문의하기' : '주문하기';
+    if (out) s01Sheet(false);
+  }
+  // 옵션 창 열기·닫기. 휴대폰 뒤로가기 = 옵션 창 먼저 닫기 (방문 기록 1칸 사용)
+  let optBack = false, afterBack = null;
+  function s01Sheet(on) {
+    if (on === detail.classList.contains('opt') || (on && optBack)) return;
+    detail.classList.toggle('opt', on);
+    if (on) window.history.pushState({ detail: true, opt: true }, '');
+    else if ((window.history.state || {}).opt) { optBack = true; window.history.back(); }
+  }
+  // 카톡 문의 = 새 창 (막히면 현재 창)
+  function openCs() { const w = window.open(C.CS_URL, '_blank'); if (w) w.opener = null; else location.href = C.CS_URL; }
+  let addedT;
+  function s01Added() {
+    $('#s01Added').hidden = false;
+    clearTimeout(addedT);
+    addedT = setTimeout(() => { $('#s01Added').hidden = true; }, 6000);
   }
   if (S01) {
+    $('#dtMedia').insertAdjacentHTML('afterend', '<div class="s01head"><span id="s01HeadName"></span><strong id="s01HeadPrice"></strong><div id="s01HeadLine"></div></div>');
+    detail.insertAdjacentHTML('beforeend', '<div class="s01bar"><strong id="s01Price"></strong><button type="button" class="btn" id="s01Add">담기</button><button type="button" class="btn primary" id="s01Open">주문하기</button></div><div class="s01dim" id="s01Dim"></div><div class="s01sheet" id="s01SheetBox"><div class="s01sh"><strong id="s01ShPrice"></strong><button type="button" id="s01ShX" aria-label="닫기">×</button></div></div><div class="s01added" id="s01Added" role="status" hidden><span>담기 완료</span><button type="button" id="s01Cart">장바구니 보기</button></div>');
+    $('#s01SheetBox').append($('.dt-opts'), $('.dt-bar'));
+    $('#dtAdd').textContent = '담기';
+    $('#s01Open').onclick = () => { if (s01Opts(dt) && !askPrice(dt)) s01Sheet(true); else $('#dtOrder').click(); };
+    $('#s01Add').onclick = () => $('#dtAdd').click();
+    $('#s01ShX').onclick = $('#s01Dim').onclick = () => s01Sheet(false);
+    $('#s01Cart').onclick = () => { detail.close(); openOrder(); };
     $('#dtPin').insertAdjacentHTML('beforeend', '<div class="s01line"><small id="s01Due" hidden></small></div>');
     $('#dtPin .s01line').append($('#dtShip'));
+    $('#dtShip').insertAdjacentHTML('afterend', `<small>${CC_TXT}</small>`);
     $('#dtTrack').insertAdjacentHTML('beforebegin', '<span class="s01act"><button type="button" id="s01Ask">문의하기</button><button type="button" id="s01Share">공유</button></span>');
     $('#s01Ask').onclick = async () => {
       const nm = showName(dt), opt = [dtSize && !noSize(dt) && '사이즈: ' + dtSize, dtColor && !noColor(dt) && '컬러: ' + colorTxt(dtColor)].filter(Boolean);
       await copy(['[상품 문의] ' + (dt.s01_code || '상품번호 ' + dt.id) + (nm ? ' ' + nm : ''), ...opt].join('\n'));
       toast('상품코드 복사 완료 · 카톡 창에 붙여넣기');
-      setTimeout(() => { location.href = C.CS_URL; }, 900);
+      openCs();
     };
     $('#s01Share').onclick = async () => {
       const url = location.origin + location.pathname + '?p=' + dt.id;
@@ -871,8 +914,8 @@
       toast('상품 링크 복사 완료');
     };
     setInterval(() => {  // 마감 당일 남은 시간 = 1초마다
-      if (!detail.open || !dt || !s01End(dt)) return;
-      if (s01End(dt) <= nowMs()) { detail.close(); return toast('판매 종료된 상품입니다'); }
+      if (!detail.open || !dt || dtEnd || !s01End(dt)) return;
+      if (s01End(dt) <= nowMs()) { dtEnd = true; return renderDetail(); }
       s01Line(dt);
     }, 1000);
     addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') e.preventDefault(); });  // 페이지 저장 막기
@@ -880,8 +923,8 @@
   let dayNo = kstDayNo(nowMs());
   // 1분마다: 공구 상세 남은 시간 갱신, 마감 지난 공구는 목록에서 빼기
   setInterval(() => {
-    if (detail.open && dt && ptypeOf(dt) === '공구') {
-      if (dt.end_at && new Date(dt.end_at).getTime() <= nowMs()) { detail.close(); toast(S01 ? '판매 종료된 상품입니다' : '마감된 공구입니다'); } else renderGbBox(dt);
+    if (detail.open && dt && ptypeOf(dt) === '공구' && !dtEnd) {
+      if (S01 && dt.end_at && new Date(dt.end_at).getTime() <= nowMs()) { dtEnd = true; renderDetail(); } else if (dt.end_at && new Date(dt.end_at).getTime() <= nowMs()) { detail.close(); toast('마감된 공구입니다'); } else renderGbBox(dt);
     }
     const before = products.length;
     allProducts = allProducts.filter(p => !(ptypeOf(p) === '공구' && p.end_at && new Date(p.end_at).getTime() <= nowMs()));
@@ -893,8 +936,10 @@
   function refreshDetail() {
     if (!detail.open) return;
     const p = site.find(x => x.id === dt.id);
+    if (!p && S01) { dtEnd = true; return renderDetail(); }
     if (!p) { detail.close(); return toast('판매 종료된 상품입니다'); }
     dt = p;
+    dtEnd = false;
     if (dtSize && !(hasSizes(p) && p.sizes.some(z => z.size === dtSize))) dtSize = '';
     if (dtColor && !colorsOf(p).includes(dtColor)) dtColor = '';
     if (noCombo(p, dtSize, dtColor)) dtSize = '';
@@ -921,10 +966,18 @@
     zClose();
     if ($('#szDlg').open) $('#szDlg').close();
     $('#dtDetails').innerHTML = '';  // 닫으면 아직 안 받은 세부 사진 취소
-    if ((window.history.state || {}).detail) window.history.back();
+    const opt = (window.history.state || {}).opt;
+    detail.classList.remove('opt');
+    if (S01) $('#s01Added').hidden = true;
+    if (optBack) afterBack = () => window.history.back();  // 옵션 창 기록을 지우는 중 → 끝난 뒤 이어서
+    else if ((window.history.state || {}).detail) window.history.go(opt ? -2 : -1);
   });
-  window.addEventListener('popstate', () => { if (detail.open) detail.close(); });
-  detail.addEventListener('cancel', e => { if (zv.classList.contains('on')) { e.preventDefault(); zClose(); } });  // 뒤로(Esc) = 확대 먼저 닫기
+  window.addEventListener('popstate', () => {
+    if (optBack) { optBack = false; const f = afterBack; afterBack = null; if (f) f(); return; }
+    if (detail.open && detail.classList.contains('opt')) return detail.classList.remove('opt');
+    if (detail.open) detail.close();
+  });
+  detail.addEventListener('cancel', e => { if (zv.classList.contains('on')) { e.preventDefault(); zClose(); } else if (detail.classList.contains('opt')) { e.preventDefault(); s01Sheet(false); } });  // 뒤로(Esc) = 확대 먼저 닫기
 
   // 필수 옵션 미선택: 안내 + 빨간 테두리 + 해당 칸으로 이동
   function optionMissing() {
@@ -947,6 +1000,7 @@
     off.delete(k);
     saveCart();
     render();
+    if (S01) { s01Sheet(false); return s01Added(); }  // 12/31-5 상세 유지
     detail.close();
     toast('담기 완료 · 아직 주문 전입니다');
   };
@@ -955,7 +1009,7 @@
       const opt = [dtSize && '사이즈: ' + dtSize, dtColor && '컬러: ' + colorTxt(dtColor)].filter(Boolean);
       await copy(['[가격 문의] ' + dt.name, ...opt, '상품번호: ' + dt.id].join('\n'));
       toast('상품정보 복사 완료 · 카톡 창에 붙여넣기');
-      return setTimeout(() => { location.href = C.CS_URL; }, 900);
+      return S01 ? openCs() : setTimeout(() => { location.href = C.CS_URL; }, 900);
     }
     if (optionMissing()) return;
     orderNow(dt, dtSize, dtColor);
@@ -1095,7 +1149,7 @@
     d.querySelector('[data-ask]').onclick = async () => {
       await copy('[상품 문의] ' + list.map(p => { const x = cartProduct(p.id) || {}; return [x.s01_code || '상품번호 ' + p.id, p.base].filter(Boolean).join(' '); }).join(', '));
       toast('상품코드 복사 완료 · 카톡 창에 붙여넣기');
-      setTimeout(() => { location.href = C.CS_URL; }, 900);
+      openCs();
     };
     d.showModal();
     d.querySelector('[data-ok]').focus({ preventScroll: true });
@@ -1224,6 +1278,22 @@
     return [[q, `바로배송 <small>${SHIP_Q}</small>`], [o, SHIP_O]].filter(([l]) => l.length).map(([l, t]) =>
       `<li class="shipg"><b>${t}</b>${both ? `<span>${won(sum(l))}</span>` : ''}</li>${bigItems(l)}`).join('');
   }
+  // 12/31-5 shop01 주문 확인·완료: 작은 사진 + 상품명 + 옵션·수량 + 금액만
+  const s01Rows = list => list.map(p => {
+    const o = [p.color && !p.hc && colorBig(p.color), p.size && !p.hs && p.size, p.qty + '개'].filter(Boolean).map(esc).join(' · ');
+    return `<li class="s01r">${p.img ? `<img src="${esc(p.img)}" alt="">` : ''}<div>${p.base ? `<span>${esc(p.base)}</span>` : ''}<b>${o}</b></div><b>${won(p.price * p.qty)}</b></li>`;
+  }).join('');
+  if (S01) {
+    ['#reviewList', '#reviewGb'].forEach(s => $('#reviewInfo').before($(s)));
+    $('#reviewInfo').before($('#s-review .total'));
+    $('#fTerms').nextElementSibling.textContent = '[필수] 주문 내용과 아래 안내를 확인했으며 동의합니다.';
+    $('#noticeBox').insertAdjacentHTML('beforebegin', '<p class="s01ret">단순 변심 반품 시 해외 왕복 배송비 구매자 부담</p>');
+    $('#fNick').hidden = true; $('label[for=fNick]').hidden = true;  // 방송 닉네임 = 라이브 주문만
+    $('#doneBank').prepend($('#doneSum').closest('.row'));
+    $('#doneBank').after($('#doneInfo'));
+    $('#doneBank').insertAdjacentHTML('beforebegin', '<p class="err" id="s01Miss"></p>');
+    $('#s-done .actions').insertAdjacentHTML('afterbegin', '<a class="btn" href="/order?s=shop01">주문조회</a>');
+  }
   function bigItems(list) {
     const groups = [];
     list.forEach(p => {
@@ -1261,12 +1331,12 @@
       ['배송지', addr + (st.needAddr && st.found ? ' (변경)' : '')],
       ['입금자명', v('#fDep')],
     ];
-    $('#reviewInfo').innerHTML = rows.map(([k, val]) => `<div><dt>${k}</dt><dd${k === '입금자명' ? ' id="depVal"' : ''}>${esc(val)}</dd></div>`).join('');
-    $('#reviewList').innerHTML = bigGroups(list);
+    $('#reviewInfo').innerHTML = rows.filter(r => !S01 || !['닉네임', '고객구분'].includes(r[0])).map(([k, val]) => `<div><dt>${k}</dt><dd${k === '입금자명' ? ' id="depVal"' : ''}>${esc(val)}</dd></div>`).join('');
+    $('#reviewList').innerHTML = S01 ? s01Rows(list) : bigGroups(list);
     $('#reviewSum').textContent = won(sum(list));
     $('#reviewGb').hidden = !(list.some(p => p.quick) && list.some(p => !p.quick));  // 섞어 담은 주문만
     const colored = list.filter(p => p.color);
-    $('#matchBox').hidden = !colored.length;
+    $('#matchBox').hidden = S01 || !colored.length;  // 12/31-5 shop01 = 필수 동의 1개로 통합
     $('#matchTxt').textContent = colored.length && colored.every(p => p.labels.length && isNum(p.color)) ? '사진의 번호와 주문한 번호가 같습니다' : '주문한 컬러·사이즈·수량이 맞습니다';
     $('#fMatch').checked = false;
     sendReady();
@@ -1360,6 +1430,13 @@
       <ul class="list">${bigGroups(done)}</ul>
       ${sold.length ? `<p class="err">품절로 제외: ${sold.map(esc).join(', ')}</p>` : ''}
       ${missing > 0 ? `<p class="err">판매 종료된 상품 ${missing}개는 제외되었습니다.</p>` : ''}`;
+    if (S01) {  // 12/31-5 입금 정보 먼저, 상품은 1줄씩
+      const miss = [sold.length && `품절로 제외: ${sold.join(', ')}`, missing > 0 && `판매 종료된 상품 ${missing}개는 제외되었습니다.`].filter(Boolean);
+      $('#s01Miss').textContent = miss.join(' / ');
+      $('#s01Miss').hidden = !miss.length;
+      $('#doneInfo').innerHTML = `<ul class="list">${s01Rows(done)}</ul>`;
+      $('#doneCap').hidden = $('#doneTrack').hidden = true;
+    }
     $('#bankName').textContent = `${C.BANK.name} · 예금주 ${C.BANK.holder}`;
     $('#bankAcc').textContent = C.BANK.account;
     $('#doneSum').textContent = won(res.total);
@@ -1371,7 +1448,7 @@
     noteKey = '';
     const sd = $('#s-done');
     sd.querySelector('.thx')?.remove();
-    sd.prepend(thanku());
+    if (!S01) sd.prepend(thanku());
     show('done', false);
   }
 
