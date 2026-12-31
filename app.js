@@ -214,8 +214,10 @@
     id: r.id, name: r.name, price: r.price, image_url: r.image_url, kind: r.kind, stock: r.stock, sizes: r.sizes,
     colors: r.colors, thumb_url: r.thumb_url, detail_urls: r.detail_urls, shown_at: r.shown_at,
     ptype: r.ptype, end_at: r.end_at, list_price: r.list_price, start_at: r.start_at, gb_no: r.gb_no,
-    label_urls: r.label_urls, no_combo: r.no_combo, s01_tab: r.s01_tab, s01_code: r.s01_code, s01_memo: r.s01_memo,
+    label_urls: r.label_urls, no_combo: r.no_combo, s01_tab: r.s01_tab, s01_code: r.s01_code, s01_memo: r.s01_memo, s01_ord: r.s01_ord,
   });
+  // 1/1 shop01 = 관리자가 정한 순서(s01_ord), 없으면 공개한 시각
+  const s01Key = p => (S01 && p.s01_ord != null ? p.s01_ord : Date.parse(p.shown_at) / 1000);
   function onLive(pl) {
     if (!pl || pl.table !== 'products' || !bizStart) return refresh();
     const row = pl.new && pl.new.id != null ? pl.new : null;
@@ -226,7 +228,7 @@
     allProducts = allProducts.filter(x => x.id !== id);
     if (visibleNow(row)) {
       allProducts.push(pick(row));
-      allProducts.sort((a, b) => new Date(b.shown_at) - new Date(a.shown_at) || b.id - a.id);
+      allProducts.sort((a, b) => s01Key(b) - s01Key(a) || b.id - a.id);
     }
     split();
     prune();
@@ -388,9 +390,10 @@
   // 표시 순서: 관리자 ▲▼ (show_tabs.gb_order, 없으면 1·2·3)
   const gbOrder = () => { const o = (showTabs || {}).gb_order; return [...new Set([...(Array.isArray(o) ? o.map(Number) : []), 1, 2, 3])].filter(n => n >= 1 && n <= 3); };
   // 12/29 shop01 정렬: 최신순(기본)·최저가순·최고가순. 가격 없는 상품은 뒤, 품절은 맨 뒤
-  let sortBy = 'new';
+  let sortBy = 'rec';  // 1/1 추천순 = 관리자가 정한 순서
   const sortCmp = (a, b) => {
-    if (!S01 || sortBy === 'new') return 0;  // 서버 순서 = 최신순
+    if (!S01 || sortBy === 'rec') return 0;  // 서버 순서
+    if (sortBy === 'new') return new Date(b.shown_at) - new Date(a.shown_at) || b.id - a.id;
     if (sortBy === 'due') return (s01End(a) || 9e15) - (s01End(b) || 9e15);  // 12/31 마감임박순, 상시 판매는 뒤
     return askPrice(a) - askPrice(b) || (sortBy === 'low' ? minPrice(a) - minPrice(b) : minPrice(b) - minPrice(a));
   };
@@ -399,7 +402,7 @@
     row.className = 's01row';
     $('#gbCats').before(row);
     row.append($('#gbCats'));
-    row.insertAdjacentHTML('beforeend', `<label id="s01Sort" class="s01sort" hidden><span>최신순</span><select aria-label="정렬">${[...$('#sortBar').children].map(b => `<option value="${b.dataset.sort}">${b.textContent}</option>`).join('')}</select></label>`);
+    row.insertAdjacentHTML('beforeend', `<label id="s01Sort" class="s01sort" hidden><span>추천순</span><select aria-label="정렬"><option value="rec">추천순</option>${[...$('#sortBar').children].map(b => `<option value="${b.dataset.sort}">${b.textContent}</option>`).join('')}</select></label>`);
     $('#s01Sort select').onchange = e => {
       sortBy = e.target.value;
       $('#s01Sort span').textContent = e.target.selectedOptions[0].textContent;
