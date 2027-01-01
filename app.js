@@ -90,6 +90,15 @@
   // 12/30 컬러 번호: 옵션 칸 = "2" 그대로, 그 외(장바구니·주문 확인·포장카드) = "컬러 2" (색 이름이면 그대로)
   const isNum = c => /^\d+$/.test(c || '');
   const colorTxt = c => c || '';
+  // 1/1 상품 링크·문의 문구 = 여기 한 곳에서만 만듦 (라이브·바로배송·공구·shop01 공통, 문의 버튼을 추가할 때도 askText 사용). /shop은 shop.html의 ask()
+  const productUrl = id => location.origin + location.pathname + '?p=' + id;
+  const askText = (title, items) => `[${title}]` + (items.length > 1 ? '\n' : ' ') + items.map(({ p, size, color }) => [
+    S01 ? [p.s01_code || '상품번호 ' + p.id, showName(p)].filter(Boolean).join(' ') : p.name,
+    size && !noSize(p) && '사이즈: ' + size,
+    color && !noColor(p) && '컬러: ' + colorTxt(color),
+    !S01 && '상품번호: ' + p.id,
+    productUrl(p.id),
+  ].filter(Boolean).join('\n')).join('\n\n');
   const colorBig = c => (isNum(c) ? '컬러 ' + c : c || '');
   const labelsOf = p => (ptypeOf(p) === '공구' && colorsOf(p).length && Array.isArray(p.label_urls) ? p.label_urls : []);  // 라벨 사진(번호 적은 사진)
   const noCombo = (p, size, color) => !!(size && color && Array.isArray(p.no_combo) && p.no_combo.includes(size + '|' + color));  // 없는 조합
@@ -900,13 +909,12 @@
     $('#dtPin').insertAdjacentHTML('beforeend', '<div class="s01line"><small id="s01Due" hidden></small></div>');
     $('#dtTrack').insertAdjacentHTML('beforebegin', '<span class="s01act"><button type="button" id="s01Ask">문의하기</button><button type="button" id="s01Share">공유</button></span>');
     $('#s01Ask').onclick = async () => {
-      const nm = showName(dt), opt = [dtSize && !noSize(dt) && '사이즈: ' + dtSize, dtColor && !noColor(dt) && '컬러: ' + colorTxt(dtColor)].filter(Boolean);
-      await copy(['[상품 문의] ' + (dt.s01_code || '상품번호 ' + dt.id) + (nm ? ' ' + nm : ''), ...opt].join('\n'));
-      toast('상품코드 복사 완료 · 카톡 창에 붙여넣기');
+      await copy(askText('상품 문의', [{ p: dt, size: dtSize, color: dtColor }]));
+      toast('상품정보 복사 완료 · 카톡 창에 붙여넣기');
       openCs();
     };
     $('#s01Share').onclick = async () => {
-      const url = location.origin + location.pathname + '?p=' + dt.id;
+      const url = productUrl(dt.id);
       if (navigator.share) {
         try { return await navigator.share({ title: showName(dt) || 'SHOP', url }); } catch (e) { if (e.name === 'AbortError') return; }
       }
@@ -1006,8 +1014,7 @@
   };
   $('#dtOrder').onclick = async () => {
     if (askPrice(dt)) {  // 상품정보 복사 후 카톡 채널로 이동
-      const opt = [dtSize && '사이즈: ' + dtSize, dtColor && '컬러: ' + colorTxt(dtColor)].filter(Boolean);
-      await copy(['[가격 문의] ' + dt.name, ...opt, '상품번호: ' + dt.id].join('\n'));
+      await copy(askText('가격 문의', [{ p: dt, size: dtSize, color: dtColor }]));
       toast('상품정보 복사 완료 · 카톡 창에 붙여넣기');
       return S01 ? openCs() : setTimeout(() => { location.href = C.CS_URL; }, 900);
     }
@@ -1147,8 +1154,8 @@
     d.querySelector('ul').innerHTML = list.map(p => `<li>${p.img ? `<img src="${esc(p.img)}" alt="">` : ''}<div>${p.base ? `<b>${esc(p.base)}</b>` : ''}<b>${won(p.price)}</b>${p.hc ? '<span>컬러: 사진과 같은 컬러</span>' : ''}${p.hs ? '<span>사이즈: 프리사이즈</span>' : ''}</div></li>`).join('');
     d.querySelector('[data-ok]').onclick = () => { noteKey = key; d.close(); show('who'); };
     d.querySelector('[data-ask]').onclick = async () => {
-      await copy('[상품 문의] ' + list.map(p => { const x = cartProduct(p.id) || {}; return [x.s01_code || '상품번호 ' + p.id, p.base].filter(Boolean).join(' '); }).join(', '));
-      toast('상품코드 복사 완료 · 카톡 창에 붙여넣기');
+      await copy(askText('상품 문의', list.map(p => ({ p: cartProduct(p.id) || { id: p.id, name: p.base || '' } }))));
+      toast('상품정보 복사 완료 · 카톡 창에 붙여넣기');
       openCs();
     };
     d.showModal();
