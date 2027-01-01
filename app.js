@@ -798,11 +798,11 @@
     let box = $('#dtInfoTb');
     if (!box) { $('#dtDetails').insertAdjacentHTML('afterend', '<section id="dtInfoTb" class="s01info"></section>'); box = $('#dtInfoTb'); }
     const zs = dimsOf(p), ls = [...new Set(zs.flatMap(z => z.dim.map(d => d[0])))];
-    const rows = !s01Opts(p) && hasSizes(p) && !noSize(p) ? [['사이즈', p.sizes[0].size]] : [];  // 12/31-5 컬러·사이즈는 주문하기 창에만 (고를 것이 없는 상품만 표시)
+    const rows = hasSizes(p) && !noSize(p) ? [['사이즈', p.sizes.map(z => z.size).join(', ')]] : [];  // 1/1 사이즈는 상세에도 표시, 컬러는 주문하기 창에만
     const isMat = /^(소재|겉감|안감|배색|충전재): (.+)$/, ml = String(p.s01_memo || '').split('\n').map(x => x.trim()).filter(Boolean);
     ml.forEach(x => { const m = x.match(isMat); if (m) rows.push([m[1], m[2]]); });  // 12/31 소재 = 상품 정보 줄
     const memo = ml.filter(x => !isMat.test(x)).join('\n');  // 표로 바꾸지 못한 글자 = 그대로 표시
-    box.hidden = !rows.length && !memo;
+    box.hidden = !rows.length && !zs.length && !memo;  // 1/1 실측표만 있어도 표시
     box.innerHTML = '<h3>상품 정보</h3><dl>' + rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>'
       + (zs.length ? `<div class="tw"><table><caption>실측 사이즈 (단위 cm)</caption><tr><th scope="col">사이즈</th>${ls.map(l => `<th scope="col">${esc(l)}</th>`).join('')}</tr>${zs.map(z =>
         `<tr><th scope="row">${esc(z.size)}</th>${ls.map(l => `<td>${esc((z.dim.find(d => d[0] === l) || [])[1] || '-')}</td>`).join('')}</tr>`).join('')}</table></div><p>측정 방법에 따라 1~2cm 내외 오차가 있을 수 있습니다</p>` : '')
