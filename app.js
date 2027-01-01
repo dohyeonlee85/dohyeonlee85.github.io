@@ -842,8 +842,8 @@
   function renderGbBox(p) {
     $('#dtGb').hidden = true;  // 12/28 정보 박스 대신 하단에 상품명·가격 고정
     $('#dtPin').hidden = false;
-    $('#dtShip').hidden = !S01 && (ptypeOf(p) !== '전시' || askPrice(p));  // 12/30 바로배송만 발송 기간 표시, 12/31 shop01은 항상
-    $('#dtShip').textContent = S01 ? SHIP_O : SHIP_Q;
+    $('#dtShip').hidden = S01 || ptypeOf(p) !== '전시' || askPrice(p);  // 12/30 바로배송만 발송 기간 표시, 1/1 shop01은 표시 안 함
+    $('#dtShip').textContent = SHIP_Q;
     $('#dtTrack').hidden = S01 || ptypeOf(p) !== '공구' || !store.get('track', null);
     const due = dueOf(p);
     $('#dtDue').hidden = !due;
@@ -852,17 +852,16 @@
     if (S01) s01Line(p);
     $('#dtPinName').textContent = showName(p); $('#dtPinPrice').textContent = dtSize && !(S01 && askPrice(p)) ? won(sizePrice(p, dtSize)) : priceLabel(p);
   }
-  // 12/31 shop01 상세: 가격 아래 [마감 | 배송 기간] 1줄, 위쪽 [문의하기] [공유]
+  // 12/31 shop01 상세: 가격 아래 [마감] 1줄, 위쪽 [문의하기] [공유]
   function s01Line(p) {
     const due = s01Due(p);
     $('#s01Due').hidden = !due;
     $('#s01Due').classList.toggle('today', !!due && !!due.today);
     if (due && $('#s01Due').textContent !== due.txt) $('#s01Due').textContent = due.txt;
-    const h = `<small class="s01due${due && due.today ? ' today' : ''}">${dtEnd ? '판매 종료' : due ? esc(due.txt) : ''}</small><small>${SHIP_O} · ${CC_TXT}</small>`;
+    const h = `<small class="s01due${due && due.today ? ' today' : ''}">${dtEnd ? '판매 종료' : due ? esc(due.txt) : ''}</small>`;
     if ($('#s01HeadLine').innerHTML !== h) $('#s01HeadLine').innerHTML = h;
   }
   // 12/31-5 shop01 휴대폰: 하단 = 가격 + [주문하기] 1줄, 옵션은 누를 때 올라오는 창. PC(1024px 이상)는 오른쪽 고정 그대로
-  const CC_TXT = '첫 주문 시 통관부호 필요';
   const s01Opts = p => (colorsOf(p).length > 0 && !noColor(p)) || (hasSizes(p) && p.sizes.length > 1);  // 고를 옵션이 있는 상품
   function s01Bar(p, out) {
     const ask = askPrice(p), opt = s01Opts(p), price = $('#dtPinPrice').textContent;
@@ -899,8 +898,6 @@
     $('#s01ShX').onclick = $('#s01Dim').onclick = () => s01Sheet(false);
     $('#s01Cart').onclick = () => { detail.close(); openOrder(); };
     $('#dtPin').insertAdjacentHTML('beforeend', '<div class="s01line"><small id="s01Due" hidden></small></div>');
-    $('#dtPin .s01line').append($('#dtShip'));
-    $('#dtShip').insertAdjacentHTML('afterend', `<small>${CC_TXT}</small>`);
     $('#dtTrack').insertAdjacentHTML('beforebegin', '<span class="s01act"><button type="button" id="s01Ask">문의하기</button><button type="button" id="s01Share">공유</button></span>');
     $('#s01Ask').onclick = async () => {
       const nm = showName(dt), opt = [dtSize && !noSize(dt) && '사이즈: ' + dtSize, dtColor && !noColor(dt) && '컬러: ' + colorTxt(dtColor)].filter(Boolean);
